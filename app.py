@@ -27,6 +27,7 @@ import situations
 import tracker
 from config import MATCHES_FILE, MIN_EDGE
 from odds_api import CREDITS_FILE, get_key
+from team_names_bg import bg
 
 LEAGUES = {"E0": ("🏴", "Висша лига"), "SP1": ("🇪🇸", "Ла Лига"), "D1": ("🇩🇪", "Бундеслига"),
            "I1": ("🇮🇹", "Серия А"), "F1": ("🇫🇷", "Лига 1")}
@@ -107,7 +108,7 @@ def last_games(m, team, before, n=5):
         home = r.HomeTeam == team
         gf, ga = (r.FTHG, r.FTAG) if home else (r.FTAG, r.FTHG)
         letter = "П" if gf > ga else "Р" if gf == ga else "З"   # победа / равен / загуба
-        out.append((letter, f"{r.HomeTeam} {int(r.FTHG)}:{int(r.FTAG)} {r.AwayTeam}"))
+        out.append((letter, f"{bg(r.HomeTeam)} {int(r.FTHG)}:{int(r.FTAG)} {bg(r.AwayTeam)}"))
     return out
 
 
@@ -137,7 +138,7 @@ def why_text(r):
     if pd.notna(r.get("shot_bal")) and r["shot_bal"] >= 6:
         parts.append(f"доминира по удари (+{r['shot_bal']:.0f} на мач)")
     extra = r["p_est"] - r["mkt"]
-    return (f"<b>{html.escape(r['Team'])}</b> " + ", ".join(parts) +
+    return (f"<b>{html.escape(bg(r['Team']))}</b> " + ", ".join(parts) +
             f". В минали сезони такива отбори печелят по-често, отколкото казват коефициентите – "
             f"затова нашата оценка е с {extra * 100:.0f} т. по-висока.")
 
@@ -148,7 +149,7 @@ def card(r, m):
     day = f"{WEEKDAYS[r['Date'].weekday()]} {r['Date']:%d.%m}"
     time = f" · {r['Time']}" if isinstance(r.get("Time"), str) and r["Time"] else ""
     home, away = r["HomeTeam"], r["AwayTeam"]
-    name = lambda t: f'<span class="pick">{html.escape(t)}</span>' if t == r["Team"] else html.escape(t)
+    name = lambda t: f'<span class="pick">{html.escape(bg(t))}</span>' if t == r["Team"] else html.escape(bg(t))
     best = f"{r['odds_max']:.2f}" if pd.notna(r["odds_max"]) else "—"
     where = html.escape(r["best_book"]) if isinstance(r.get("best_book"), str) and r["best_book"] else ""
     show_html(f"""
@@ -156,7 +157,7 @@ def card(r, m):
   <div class="top"><span>{flag} {league}</span><span>{day}{time}</span></div>
   <div class="teams">{name(home)} <span style="opacity:.5">–</span> {name(away)}</div>
   <span class="badge {kind}">{label}</span>
-  <span style="margin-left:8px; font-size:.9rem">Залог: <b>победа на {html.escape(r['Team'])}</b></span>
+  <span style="margin-left:8px; font-size:.9rem">Залог: <b>победа на {html.escape(bg(r['Team']))}</b></span>
   <div class="row">
     <div><div class="k">Шанс по пазара</div><div class="v">{r['mkt']:.0%}</div>
          <div class="bar"><div style="width:{r['mkt'] * 100:.0f}%; background:{GREY}"></div></div>
@@ -166,8 +167,8 @@ def card(r, m):
          <div class="k" style="margin-top:10px">Най-добър сега</div><div class="v">{best}</div>
          <div class="k">{where}</div></div>
     <div><div class="k">Форма (последни 5, най-новият вдясно) – натисни за резултата</div>
-         <div style="margin:4px 0">{form_html(last_games(m, home, r['Date']))} &nbsp;{html.escape(home)}</div>
-         <div>{form_html(last_games(m, away, r['Date']))} &nbsp;{html.escape(away)}</div></div>
+         <div style="margin:4px 0">{form_html(last_games(m, home, r['Date']))} &nbsp;{html.escape(bg(home))}</div>
+         <div>{form_html(last_games(m, away, r['Date']))} &nbsp;{html.escape(bg(away))}</div></div>
   </div>
   <div class="why">{why_text(r)}</div>
 </div>""")
@@ -278,8 +279,8 @@ with tab_history:
         st.dataframe(pd.DataFrame({
             "Дата": log["Date"].dt.strftime("%d.%m"),
             "Лига": log["League"].map(lambda c: " ".join(LEAGUES.get(c, ("", c)))),
-            "Залог": log["Team"],
-            "Мач": log["HomeTeam"] + " – " + log["AwayTeam"],
+            "Залог": log["Team"].map(bg),
+            "Мач": log["HomeTeam"].map(bg) + " – " + log["AwayTeam"].map(bg),
             "Резултат": result,
             "Трябваше": log["need"],
             "Най-добър": log["best_odds"],

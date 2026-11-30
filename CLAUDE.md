@@ -37,6 +37,7 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - app.py            Streamlit UI in Bulgarian (python -m streamlit run app.py -> localhost:8501): one "Обнови" button
                     (download+features+scan+tracker); tabs Мачове (match cards: verdict, chances, need/best odds,
                     form dots, plain-words "why") / История / Как работи. Own design, NOT a copy of the Statz app
+- team_names_bg.py  Bulgarian club names, display only (app.py); data/APIs keep football-data names
 - injuries.py       API-Football (free: seasons 2022-2024 only, key in api_football_key.txt): injuries vs market;
                     player stats download for starters (resumable, page<=3, 100 req/day)
 
