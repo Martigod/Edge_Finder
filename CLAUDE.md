@@ -27,6 +27,7 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
                     scanner.py uses it when a key exists, else football-data fixtures.csv.
 - xg.py            xG per match: football-data HxG/AxG (2627 on) + Understat cache data/raw/understat_*.json
                     (python xg.py downloads missing seasons; features.py uses add_xg, cache only)
+- injuries.py      API-Football injuries (free: seasons 2022-2024 only, key in api_football_key.txt) vs market
 - tune.py          chooses model settings on 2526 (walk-forward), checks on 2627
 - backtest.py       walk-forward (14-day blocks) vs Pinnacle; log loss, Brier, calibration, disagreements, simulated bets
 
@@ -69,6 +70,12 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
   model.py MIN_FEATURE_ROWS=300 skips near-empty features (GBM crashed on all-NaN xG). Backtest unchanged.
   Understat parsing tested only with a fake cache file. Two xG rules pre-registered in situations.py (0 matches yet).
   TODO: re-run python xg.py periodically; when old seasons download -> features.py, situations.py, backtest.py.
+
+- Injuries (2026-12-01): API-Football Free plan = seasons 2022-2024 only (2026 refused). 15 requests cached in
+  data/raw/injuries_*.json. Overall the market prices injuries (diff ~ +-2pp). BUT for strong favourites:
+  0-1 out +9.1pp, 2-3 out +5.5pp, 4+ out +0.1pp vs market; fav+streak4: 0-2 out +11.6pp, 3+ out +2.6pp.
+  Healthy favs beat injured favs in all 3 seasons (gap +6.8, +9.5, +4.2pp). Found by exploring (not pre-registered),
+  no unseen season to confirm. Live use needs a paid plan (current season). Decision pending with the user.
 
 ## Known limits
 - Free CSVs have no xG, no possession, no BTTS odds, no odds for fouls/offsides/cards/player props.
