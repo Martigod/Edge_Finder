@@ -58,7 +58,14 @@ st.markdown(f"""
 .bar > div {{height:8px; border-radius:4px;}}
 .form {{display:inline-flex; gap:4px; vertical-align:middle;}}
 .dot {{width:22px; height:22px; border-radius:6px; font-size:.72rem; font-weight:700; color:#fff;
-       display:inline-flex; align-items:center; justify-content:center;}}
+       display:inline-flex; align-items:center; justify-content:center; position:relative; cursor:pointer;
+       outline:none;}}
+/* click (or hover) on a result square -> a small bubble with the opponent and the score */
+.dot .tip {{display:none; position:absolute; bottom:28px; left:50%; transform:translateX(-50%); z-index:10;
+            white-space:nowrap; padding:5px 9px; border-radius:8px; font-weight:600; font-size:.8rem;
+            background:#262730; color:#fafafa; box-shadow:0 2px 8px rgba(0,0,0,.25);}}
+.dot:focus .tip, .dot:hover .tip {{display:block;}}
+.dot:focus {{box-shadow:0 0 0 2px {BLUE};}}
 .why {{margin-top:10px; font-size:.92rem;}}
 </style>""", unsafe_allow_html=True)
 
@@ -92,21 +99,23 @@ def load_matches(stamp):
 
 
 def last_games(m, team, before, n=5):
-    """The team's last n games before a date: list of (letter, score text, opponent), oldest first."""
+    """The team's last n games before a date: list of (letter, match text), oldest first.
+    The match text is written like the real match, home team first: "Arsenal 2:1 Chelsea"."""
     g = m[((m["HomeTeam"] == team) | (m["AwayTeam"] == team)) & (m["Date"] < before)].tail(n)
     out = []
     for r in g.itertuples():
         home = r.HomeTeam == team
         gf, ga = (r.FTHG, r.FTAG) if home else (r.FTAG, r.FTHG)
         letter = "П" if gf > ga else "Р" if gf == ga else "З"   # победа / равен / загуба
-        out.append((letter, f"{int(gf)}:{int(ga)}", r.AwayTeam if home else r.HomeTeam))
+        out.append((letter, f"{r.HomeTeam} {int(r.FTHG)}:{int(r.FTAG)} {r.AwayTeam}"))
     return out
 
 
 def form_html(games):
+    """Coloured squares П/Р/З. tabindex makes a square clickable: clicking it shows the match in a bubble."""
     colour = {"П": GOOD, "Р": GREY, "З": BAD}
-    dots = "".join(f'<span class="dot" style="background:{colour[l]}" title="{html.escape(s)} срещу '
-                   f'{html.escape(o)}">{l}</span>' for l, s, o in games)
+    dots = "".join(f'<span class="dot" tabindex="0" style="background:{colour[l]}">{l}'
+                   f'<span class="tip">{html.escape(text)}</span></span>' for l, text in games)
     return f'<span class="form">{dots}</span>'
 
 
@@ -156,7 +165,7 @@ def card(r, m):
     <div><div class="k">Трябва коефициент поне</div><div class="v">{r['min_odds']:.2f}</div>
          <div class="k" style="margin-top:10px">Най-добър сега</div><div class="v">{best}</div>
          <div class="k">{where}</div></div>
-    <div><div class="k">Форма (последни 5, най-новият вдясно)</div>
+    <div><div class="k">Форма (последни 5, най-новият вдясно) – натисни за резултата</div>
          <div style="margin:4px 0">{form_html(last_games(m, home, r['Date']))} &nbsp;{html.escape(home)}</div>
          <div>{form_html(last_games(m, away, r['Date']))} &nbsp;{html.escape(away)}</div></div>
   </div>
