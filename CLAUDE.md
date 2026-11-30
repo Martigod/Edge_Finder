@@ -75,7 +75,12 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
   data/raw/injuries_*.json. Overall the market prices injuries (diff ~ +-2pp). BUT for strong favourites:
   0-1 out +9.1pp, 2-3 out +5.5pp, 4+ out +0.1pp vs market; fav+streak4: 0-2 out +11.6pp, 3+ out +2.6pp.
   Healthy favs beat injured favs in all 3 seasons (gap +6.8, +9.5, +4.2pp). Found by exploring (not pre-registered),
-  no unseen season to confirm. Live use needs a paid plan (current season). Decision pending with the user.
+  no unseen season to confirm. Live use needs a paid plan (current season).
+- Starters check (2026-12-01, PARTIAL 353/976 fav games, player download ~40% done; free plan: page<=3, 100 req/day,
+  resumable - re-run python injuries.py on later days): starter = 40%+ of league starts. Favourites by STARTERS out:
+  0 out +1.3pp, 1 out +3.4pp, 2+ out +3.8pp -> NO effect (if anything reversed). Same games by all players out:
+  +7.2 / +2.6 / +2.5pp. So the "all players out" effect is probably NOT about key players -> likely noise or
+  something else. Recommendation given: do not pay for API-Football now; finish download to confirm.
 
 ## Known limits
 - Free CSVs have no xG, no possession, no BTTS odds, no odds for fouls/offsides/cards/player props.
