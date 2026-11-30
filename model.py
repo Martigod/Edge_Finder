@@ -18,6 +18,9 @@ from sklearn.preprocessing import StandardScaler
 
 from features import feature_columns
 
+# A feature is used only if it has a value in at least this many training matches
+# (xG exists only for recent seasons: with a handful of rows the model would learn noise, or crash)
+MIN_FEATURE_ROWS = 300
 GBM_WEIGHT = 0.5   # 0 = only logistic regression, 1 = only gradient boosting
 LOGIT_C = 0.1      # smaller = simpler, more cautious logistic model
 GBM_SETTINGS = dict(max_depth=2, learning_rate=0.05, max_iter=80,
@@ -66,7 +69,7 @@ class MarketModel:
 
     def fit(self, df):
         y = df[self.target].astype(int)
-        self.all_cols = feature_columns(df)
+        self.all_cols = [c for c in feature_columns(df) if df[c].notna().sum() >= MIN_FEATURE_ROWS]
         self.logit.fit(df[self.key_cols], y)
         self.gbm.fit(df[self.all_cols], y)
         return self

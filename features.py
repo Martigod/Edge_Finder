@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from config import FEATURES_FILE, MATCHES_FILE
+from xg import add_xg
 
 # --- Tunable constants -------------------------------------------------------
 ELO_NEWCOMER = 1450.0         # rating for a team we have never seen (e.g. just promoted)
@@ -72,7 +73,7 @@ class Team:
 
 
 def record_match(team, venue, gf, ga, opp_elo, strong_opp, perf,
-                 shots, shots_against, sot, sot_against, date):
+                 shots, shots_against, sot, sot_against, date, xg=float("nan"), xg_against=float("nan")):
     """Add one finished match to a team's memory."""
     pts = 3 if gf > ga else 1 if gf == ga else 0
     s = team.season
@@ -86,7 +87,8 @@ def record_match(team, venue, gf, ga, opp_elo, strong_opp, perf,
     s[f"{kind}_n"] += 1
     s[f"{kind}_pts"] += pts
     team.recent.append(dict(pts=pts, gf=gf, ga=ga, perf=perf, opp_elo=opp_elo,
-                            sh=shots, sh_a=shots_against, sot=sot, sot_a=sot_against))
+                            sh=shots, sh_a=shots_against, sot=sot, sot_a=sot_against,
+                            xg=xg, xg_a=xg_against))
     team.last_date = date
 
 
@@ -123,6 +125,12 @@ def team_features(p, team, venue, goals_prior, date):
     f[f"{p}_sot_for"] = mean_or_nan([r["sot"] for r in recent])
     f[f"{p}_sot_against"] = mean_or_nan([r["sot_a"] for r in recent])
 
+    # xG (expected goals) over the last games that have it; NaN where no xG data exists (older seasons
+    # until Understat is downloaded). xg_luck > 0 = scored more than its chances deserved (often luck).
+    f[f"{p}_xg_for"] = mean_or_nan([r["xg"] for r in recent])
+    f[f"{p}_xg_against"] = mean_or_nan([r["xg_a"] for r in recent])
+    f[f"{p}_xg_luck"] = mean_or_nan([r["gf"] - r["xg"] for r in recent])
+
     if team.last_date is None:
         f[f"{p}_rest_days"] = float("nan")
     else:
@@ -156,6 +164,7 @@ def build_features(matches):
 
     fthg, ftag = col("FTHG"), col("FTAG")
     hs, as_, hst, ast = col("HS"), col("AS"), col("HST"), col("AST")
+    hxg, axg = col("HxG"), col("AxG")
     dates = df["Date"].tolist()
     seasons = df["Season"].tolist()
     leagues = df["League"].tolist()
@@ -213,6 +222,8 @@ def build_features(matches):
         feats["d_venue_ppg"] = feats["h_venue_ppg"] - feats["a_venue_ppg"]
         feats["d_form5_ppg"] = feats["h_form5_ppg"] - feats["a_form5_ppg"]
         feats["d_form5_perf"] = feats["h_form5_perf"] - feats["a_form5_perf"]
+        feats["d_xg_balance"] = ((feats["h_xg_for"] - feats["h_xg_against"])
+                                 - (feats["a_xg_for"] - feats["a_xg_against"]))
         feats["d_shot_balance"] = ((feats["h_shots_for"] - feats["h_shots_against"])
                                    - (feats["a_shots_for"] - feats["a_shots_against"]))
         rows.append(feats)
@@ -225,9 +236,9 @@ def build_features(matches):
         act_home = 1.0 if hg > ag else 0.5 if hg == ag else 0.0
 
         record_match(h, "home", hg, ag, a.elo, a.elo > mean_elo, act_home - exp_home,
-                     hs[i], as_[i], hst[i], ast[i], date)
+                     hs[i], as_[i], hst[i], ast[i], date, hxg[i], axg[i])
         record_match(a, "away", ag, hg, h.elo, h.elo > mean_elo, (1 - act_home) - (1 - exp_home),
-                     as_[i], hs[i], ast[i], hst[i], date)
+                     as_[i], hs[i], ast[i], hst[i], date, axg[i], hxg[i])
 
         margin_boost = 1 + 0.5 * math.log1p(abs(hg - ag))   # bigger wins move ratings more
         delta = ELO_K * margin_boost * (act_home - exp_home)
@@ -282,6 +293,7 @@ def feature_columns(df):
 
 def main():
     matches = pd.read_csv(MATCHES_FILE, parse_dates=["Date"], dtype={"Season": str})
+    matches = add_xg(matches)   # fills HxG / AxG (football-data, plus Understat files if downloaded)
     out = add_market_features(build_features(matches))
     out.to_csv(FEATURES_FILE, index=False)
     print(f"Saved {len(out)} rows with {len(feature_columns(out))} features to {FEATURES_FILE}")

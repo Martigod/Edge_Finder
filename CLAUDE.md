@@ -25,6 +25,8 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
                     (Avg/Max over bookmakers, B365*, PS* = Pinnacle, Betano* if listed). Key in odds_api_key.txt or
                     env ODDS_API_KEY. Team names: TEAM_NAMES dict + automatic matching; unknown names are printed.
                     scanner.py uses it when a key exists, else football-data fixtures.csv.
+- xg.py            xG per match: football-data HxG/AxG (2627 on) + Understat cache data/raw/understat_*.json
+                    (python xg.py downloads missing seasons; features.py uses add_xg, cache only)
 - tune.py          chooses model settings on 2526 (walk-forward), checks on 2627
 - backtest.py       walk-forward (14-day blocks) vs Pinnacle; log loss, Brier, calibration, disagreements, simulated bets
 
@@ -61,6 +63,12 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
 - tune.py (2026-11-30): grid over LOGIT_C, GBM settings, GBM_WEIGHT. Best on 2526 beat current by only ~0.001
   (within noise); on 2627 the chosen 1X2 settings were WORSE (-0.004 +/- 0.002). Kept current settings.
   Conclusion: settings are not the bottleneck; the model ~= market. Edge must come from new information.
+
+- xG (2026-12-01): Understat DOWN ("We will come back soon"), FBref blocks bots (Cloudflare 403, do not bypass).
+  So xG only for 2627. Features h/a_xg_for, xg_against, xg_luck, d_xg_balance added (NaN without data);
+  model.py MIN_FEATURE_ROWS=300 skips near-empty features (GBM crashed on all-NaN xG). Backtest unchanged.
+  Understat parsing tested only with a fake cache file. Two xG rules pre-registered in situations.py (0 matches yet).
+  TODO: re-run python xg.py periodically; when old seasons download -> features.py, situations.py, backtest.py.
 
 ## Known limits
 - Free CSVs have no xG, no possession, no BTTS odds, no odds for fouls/offsides/cards/player props.
