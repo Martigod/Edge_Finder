@@ -28,6 +28,9 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
 - xg.py            xG per match: football-data HxG/AxG (2627 on) + Understat cache data/raw/understat_*.json
                     (python xg.py downloads missing seasons; features.py uses add_xg, cache only)
 - injuries.py      API-Football injuries (free: seasons 2022-2024 only, key in api_football_key.txt) vs market
+- tracker.py       pick history: scanner logs picks to data/picks_log.csv (first-seen odds kept, BG odds/last odds
+                    refreshed); python tracker.py settles from matches.csv: won vs expected, ROI at best/BG odds,
+                    CLV = avg odds at scan / closing avg odds (AvgCH/AvgCA) - 1
 - tune.py          chooses model settings on 2526 (walk-forward), checks on 2627
 - backtest.py       walk-forward (14-day blocks) vs Pinnacle; log loss, Brier, calibration, disagreements, simulated bets
 
@@ -81,6 +84,10 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
   0 out +1.3pp, 1 out +3.4pp, 2+ out +3.8pp -> NO effect (if anything reversed). Same games by all players out:
   +7.2 / +2.6 / +2.5pp. So the "all players out" effect is probably NOT about key players -> likely noise or
   something else. Recommendation given: do not pay for API-Football now; finish download to confirm.
+
+- tracker.py (2026-12-01): tested by simulating scans as of 27.11 (football-data fixtures, no credits): 6 picks,
+  4 won (Bayern lost at Hamburg, Real Madrid did not win), CLV -2.0%. Too few to mean anything. Log starts with
+  the first real scan after this date.
 
 ## Known limits
 - Free CSVs have no xG, no possession, no BTTS odds, no odds for fouls/offsides/cards/player props.

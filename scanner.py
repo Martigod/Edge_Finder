@@ -36,6 +36,7 @@ from config import CURRENT_SEASON, DATA_DIR, LEAGUES, MATCHES_FILE, MIN_EDGE
 from features import add_market_features, build_features
 from odds_api import fetch_fixtures as fetch_odds_api, get_key
 from situations import RULES, judge, stats, team_rows
+from tracker import LOG_FILE, log_picks
 
 FIXTURES_URL = "https://www.football-data.co.uk/fixtures.csv"
 BG_FILE = DATA_DIR / "bg_odds.csv"                    # the odds YOU typed in
@@ -215,6 +216,8 @@ def main():
     cols = ["Date", "League", "Team", "Opponent", "venue", "mkt", "p_est", "min_odds",
             "odds_b365", "odds_max", "best_book", "odds_bg", "bg_book"] + [f"odds_{b.lower()}" for b in BG_BOOKS] + ["win_streak", "form5_ppg", "shot_bal", "rule"]
     picks[cols].to_csv(PICKS_FILE, index=False)
+    n_new, n_seen = log_picks(picks)
+    print(f"History: {n_new} new pick(s) logged, {n_seen} updated in {LOG_FILE} (results: python tracker.py)")
     print(f"Saved {PICKS_FILE} and {ALL_FILE}")
 
 
