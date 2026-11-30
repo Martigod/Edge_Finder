@@ -8,7 +8,7 @@ Your key: put it in a file called odds_api_key.txt in the project folder (one li
 or set the environment variable ODDS_API_KEY. NEVER share the key or upload it anywhere.
 
 The result has the same columns as football-data's fixtures.csv
-(Div, Date, HomeTeam, AwayTeam, AvgH/D/A, MaxH/D/A, B365H/D/A, PSH/D/A, BetanoH/D/A),
+(Div, Date, HomeTeam, AwayTeam, AvgH/D/A, MaxH/D/A, B365H/D/A, PSH/D/A),
 so scanner.py can use either source the same way.
 
 Test alone:  python odds_api.py      (prints the upcoming matches it found, uses 5 credits)
@@ -39,7 +39,7 @@ SPORTS = {
 }
 
 # The Odds API bookmaker key -> our column prefix (only these get their own columns)
-BOOKMAKERS = {"bet365": "B365", "pinnacle": "PS", "betano": "Betano"}
+BOOKMAKERS = {"bet365": "B365", "pinnacle": "PS"}
 
 # Team names that the automatic matching cannot guess. Left = The Odds API, right = football-data.
 # If the scanner says "unknown team", add the pair here.
@@ -66,18 +66,6 @@ TEAM_NAMES = {
 # Bookmakers licensed only for one country, shown by The Odds API as "Unibet (SE)", "Codere (IT)".
 # Not available from Bulgaria, so they are left out of the "best odds". Add more codes if needed (e.g. "FR").
 EXCLUDED_COUNTRIES = {"SE", "IT", "NL"}
-
-
-# Bookmakers with a Bulgarian license from the NRA (НАП). Matched by name, ignoring case.
-# NOT taken from the official list: compiled from Bulgarian betting sites (Nov 2026). Check the official
-# NRA list (nra.bg) and edit this set when it changes. Most of these are NOT in The Odds API data.
-BG_LICENSED = {"bet365", "betano", "bwin", "efbet", "winbet", "palms bet", "palmsbet", "8888",
-               "sesame", "inbet", "slybet", "imperiabet", "betwild", "betvam", "webbet", "mybet", "7777"}
-
-
-def is_bg_licensed(title):
-    t = title.lower()
-    return any(name in t for name in BG_LICENSED)
 
 
 def is_country_only(title):
@@ -126,7 +114,7 @@ def make_name_matcher(known_teams):
     return match
 
 
-def event_rows(events, league, match_name, unknown, seen_books):
+def event_rows(events, league, match_name, unknown):
     """Turns The Odds API events into fixture rows (one per match)."""
     rows = []
     now = pd.Timestamp.now(tz="UTC")
@@ -152,7 +140,6 @@ def event_rows(events, league, match_name, unknown, seen_books):
                 if all(trio):
                     prices[bm["key"]] = trio
                     titles[bm["key"]] = bm.get("title", bm["key"])
-                    seen_books.add(titles[bm["key"]])
         if not prices:
             continue
         all_odds = np.array(list(prices.values()), dtype=float)
@@ -174,11 +161,6 @@ def event_rows(events, league, match_name, unknown, seen_books):
             row[f"MaxBook{side}"] = ", ".join(titles[b] for b, v in normal.items() if v[k] == best)
             if row[f"MaxBook{side}"].count(",") >= 3:
                 row[f"MaxBook{side}"] = ", ".join(row[f"MaxBook{side}"].split(", ")[:3]) + " +more"
-            # the same, but only bookmakers with a Bulgarian license (empty if none of them is in the data)
-            bg = {b: v for b, v in prices.items() if is_bg_licensed(titles[b])}
-            best_bg = max((v[k] for v in bg.values()), default=np.nan)
-            row[f"MaxBG{side}"] = best_bg
-            row[f"MaxBGBook{side}"] = ", ".join(titles[b] for b, v in bg.items() if v[k] == best_bg)
         for bm_key, prefix in BOOKMAKERS.items():
             for k, side in enumerate("HDA"):
                 row[f"{prefix}{side}"] = prices[bm_key][k] if bm_key in prices else np.nan
@@ -192,7 +174,7 @@ def fetch_fixtures(key=None):
     if not key:
         raise RuntimeError(f"No Odds API key: create {KEY_FILE} or set ODDS_API_KEY")
     matches = pd.read_csv(MATCHES_FILE, usecols=["League", "HomeTeam", "AwayTeam"])
-    rows, unknown, seen_books, remaining = [], set(), set(), "?"
+    rows, unknown, remaining = [], set(), "?"
     for league in LEAGUES:
         known = set(matches.loc[matches["League"] == league, "HomeTeam"]) | \
                 set(matches.loc[matches["League"] == league, "AwayTeam"])
@@ -202,11 +184,9 @@ def fetch_fixtures(key=None):
             raise RuntimeError("The Odds API says the key is wrong or out of credits (401)")
         response.raise_for_status()
         remaining = response.headers.get("x-requests-remaining", "?")
-        rows += event_rows(response.json(), league, make_name_matcher(known), unknown, seen_books)
+        rows += event_rows(response.json(), league, make_name_matcher(known), unknown)
 
     print(f"The Odds API: {len(rows)} upcoming matches, credits left this month: {remaining}")
-    bg_seen = sorted(b for b in seen_books if is_bg_licensed(b))
-    print("Bookmakers with a Bulgarian license in the data: " + (", ".join(bg_seen) or "NONE"))
     if unknown:
         print("Unknown team names (matches skipped) - add them to TEAM_NAMES in odds_api.py:")
         for name in sorted(unknown):
@@ -218,4 +198,4 @@ if __name__ == "__main__":
     fx = fetch_fixtures()
     if not fx.empty:
         print(fx[["Div", "Date", "Time", "HomeTeam", "AwayTeam", "n_bookmakers", "AvgH", "AvgD", "AvgA",
-                  "PSH", "BetanoH"]].to_string(index=False))
+                  "PSH"]].to_string(index=False))

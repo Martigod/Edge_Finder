@@ -20,9 +20,8 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
 - model.py          per-market model: logistic regression + restricted gradient boosting, averaged
 - situations.py    pre-written "situation" rules (team to win), chosen on 2223-2526, checked on 2627
 - scanner.py       upcoming matches (football-data fixtures.csv, free) -> picks that fit passing rules, min odds needed;
-                    optional data/betano_odds.csv (HomeTeam,AwayTeam,BetanoH,BetanoD,BetanoA, football-data team names)
 - odds_api.py      The Odds API v4 (regions=eu, markets=h2h, 5 credits/scan of 500/month) -> fixtures-format table
-                    (Avg/Max over bookmakers, B365*, PS* = Pinnacle, Betano* if listed). Key in odds_api_key.txt or
+                    (Avg/Max over bookmakers, B365*, PS* = Pinnacle). Key in odds_api_key.txt or
                     env ODDS_API_KEY. Team names: TEAM_NAMES dict + automatic matching; unknown names are printed.
                     scanner.py uses it when a key exists, else football-data fixtures.csv.
 - xg.py            xG per match: football-data HxG/AxG (2627 on) + Understat cache data/raw/understat_*.json
@@ -54,7 +53,7 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
   but NO odds reached "need" (careful extra 2.5-5.4pp minus MIN_EDGE 3pp does not beat the margin at ~1.2 odds).
   fixtures.csv may lag (only 3 matches on 30.11).
 - odds_api.py first real run 2026-11-30: 60 matches (1-7 Dec), 18-25 bookmakers each, ALL team names matched,
-  Pinnacle (PS*) present, Betano NOT in region "eu" (BetanoH empty) -> Betano odds only via data/betano_odds.csv.
+  Pinnacle (PS*) present, Betano NOT in region "eu".
   bet365 is NOT in region "eu" either (b365 empty). 5 credits per run.
 - First real scanner run 2026-11-30: 15 picks for 1-7 Dec, 3 with best odds >= need (Barcelona-Ath Madrid 1.47/1.43,
   Bournemouth-Hull 1.44/1.42, Liverpool-Sunderland 1.38/1.38). "best" = max over all API bookmakers, and the scanner
@@ -74,6 +73,39 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
   Understat parsing tested only with a fake cache file. Two xG rules pre-registered in situations.py (0 matches yet).
   TODO: re-run python xg.py periodically; when old seasons download -> features.py, situations.py, backtest.py.
 
+- Injuries (2026-12-01): API-Football Free plan = seasons 2022-2024 only (2026 refused). 15 requests cached in
+  data/raw/injuries_*.json. Overall the market prices injuries (diff ~ +-2pp). BUT for strong favourites:
+  0-1 out +9.1pp, 2-3 out +5.5pp, 4+ out +0.1pp vs market; fav+streak4: 0-2 out +11.6pp, 3+ out +2.6pp.
+  Healthy favs beat injured favs in all 3 seasons (gap +6.8, +9.5, +4.2pp). Found by exploring (not pre-registered),
+  no unseen season to confirm. Live use needs a paid plan (current season).
+- Starters check (2026-12-01, PARTIAL 353/976 fav games, player download ~40% done; free plan: page<=3, 100 req/day,
+  resumable - re-run python injuries.py on later days): starter = 40%+ of league starts. Favourites by STARTERS out:
+  0 out +1.3pp, 1 out +3.4pp, 2+ out +3.8pp -> NO effect (if anything reversed). Same games by all players out:
+  +7.2 / +2.6 / +2.5pp. So the "all players out" effect is probably NOT about key players -> likely noise or
+  something else. Recommendation given: do not pay for API-Football now; finish download to confirm.
+
+- tracker.py (2026-12-01): tested by simulating scans as of 27.11 (football-data fixtures, no credits): 6 picks,
+  4 won (Bayern lost at Hamburg, Real Madrid did not win), CLV -2.0%. Too few to mean anything. Log starts with
+  the first real scan after this date.
+
+## Known limits
+- Free CSVs have no xG, no possession, no BTTS odds, no odds for fouls/offsides/cards/player props.
+- bet365 pre-match odds stand in for Betano in the backtest (no Betano history).
+- Only ~600 matches per season: ROI is mostly noise, judge by +/- error, calibration and "EV by Pinnacle".
+- Model hyperparameters: checked on real data with tune.py (2026-11-30); current values kept.
+
+## Next steps (in order)
+1. Run backtest.py on real data, review the report, fix the model where it disagrees with Pinnacle.
+2. Check calibration and decide on blend weights / settings.
+3. Live odds: The Odds API (free key, ~500 requests/month) for Pinnacle and market odds; Betano odds via user CSV (columns TBD).
+4. Injuries/lineups: API-Football free tier (~100 requests/day); start with injuries/suspensions as a simple feature.
+5. Value-bet scanner for upcoming fixtures -> CSV + terminal table. Later: UI similar to the Statz app, xG from Understat, cards/corners.
+
+## Conventions
+- Every feature must use only matches played BEFORE the match being predicted (leak test exists; keep it passing).
+- Do not suppress pandas warnings; fix their cause.
+- 2026-12-01: user decided to DROP Bulgarian bookmakers (Betano/Efbet/Winbet manual CSV, BG_LICENSED column).
+  No API has BG bookmakers; scanner shows "need" + best odds, user checks own bookmaker by hand.
 - Injuries (2026-12-01): API-Football Free plan = seasons 2022-2024 only (2026 refused). 15 requests cached in
   data/raw/injuries_*.json. Overall the market prices injuries (diff ~ +-2pp). BUT for strong favourites:
   0-1 out +9.1pp, 2-3 out +5.5pp, 4+ out +0.1pp vs market; fav+streak4: 0-2 out +11.6pp, 3+ out +2.6pp.

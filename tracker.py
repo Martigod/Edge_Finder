@@ -3,11 +3,11 @@ tracker.py - history of the scanner's picks and how they turned out.
 
 scanner.py calls log_picks() on every run: each pick is added to data/picks_log.csv once
 (the odds from the FIRST time it was seen = when you could have bet). Later scans only update the
-"last_*" odds and fill in Betano/Efbet/Winbet odds you typed in afterwards.
+"last_*" odds.
 
 python tracker.py  ->  fills in results from data/matches.csv (run download_data.py first) and prints:
   - won vs expected: did the picks win as often as our estimate ("ours") said?
-  - profit (1 unit per bet) at the best odds and at Bulgarian bookmakers' odds, for picks WITH value
+  - profit (1 unit per bet) at the best odds, for picks WITH value
   - CLV ("closing line value"): our odds vs the average odds just before kick-off.
     CLV > 0 means the market moved towards our pick after we saw it. Over many bets this is the most
     reliable sign of a real edge - it needs far fewer bets than profit, because it does not depend on luck.
@@ -21,7 +21,6 @@ from config import DATA_DIR, MATCHES_FILE
 
 LOG_FILE = DATA_DIR / "picks_log.csv"
 KEY = ["Date", "HomeTeam", "AwayTeam", "Team"]
-BG_BOOKS = ["Betano", "Efbet", "Winbet"]   # same names as in scanner.py
 
 
 def read_log():
@@ -41,8 +40,6 @@ def log_picks(picks):
         "first_seen": now, "last_seen": now,
         "last_best_odds": picks["odds_max"],
     })
-    for book in BG_BOOKS:
-        new[book] = picks[f"odds_{book.lower()}"]
 
     log = read_log()
     if log.empty:
@@ -51,10 +48,8 @@ def log_picks(picks):
         old, fresh = log.set_index(KEY), new.set_index(KEY)
         seen = fresh.index.isin(old.index)
         # seen before: keep the FIRST odds (when you could have bet), refresh only these columns
-        old.loc[fresh.index[seen], ["last_seen", "last_best_odds"]] =             fresh.loc[seen, ["last_seen", "last_best_odds"]].to_numpy()
-        for book in BG_BOOKS:   # odds you typed in later
-            typed = fresh.loc[seen, book].dropna()
-            old.loc[typed.index, book] = typed.to_numpy()
+        refresh = ["last_seen", "last_best_odds"]
+        old.loc[fresh.index[seen], refresh] = fresh.loc[seen, refresh].to_numpy()
         log = pd.concat([old, fresh[~seen]]).reset_index()
         n_new, n_seen = int((~seen).sum()), int(seen.sum())
     log = log.sort_values(["Date", "League", "HomeTeam"])
@@ -116,9 +111,7 @@ def main():
     log = settle(log)
     log.to_csv(LOG_FILE, index=False, encoding="utf-8-sig")
 
-    log["bg_best"] = log[BG_BOOKS].max(axis=1)
     value_best = log[log["best_odds"] >= log["need"]]
-    value_bg = log[log["bg_best"] >= log["need"]]
 
     print(f"Picks logged: {len(log)}  ({log['Date'].min():%d.%m.%Y} - {log['Date'].max():%d.%m.%Y}), "
           f"played: {int(log['won'].notna().sum())}")
@@ -129,11 +122,6 @@ def main():
 
     print("\nBETTING 1 UNIT ONLY ON PICKS WITH VALUE (odds >= need)")
     print(betting_line("at the best odds (any bookmaker)", value_best, "best_odds"))
-    print(betting_line("at the best Bulgarian odds", value_bg.assign(o=value_bg["bg_best"]), "o"))
-    for book in BG_BOOKS:
-        g = log[log[book] >= log["need"]]
-        if len(g):
-            print(betting_line(f"  at {book}", g, book))
 
     print("\nHow to read it: with tens of bets, profit is mostly luck. Watch 'won' vs 'expected' and CLV:\n"
           "CLV > 0 on average over 50+ picks = we see value before the market does - the best early sign.")
