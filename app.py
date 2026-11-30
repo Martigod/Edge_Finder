@@ -4,14 +4,14 @@ app.py - Edge_Finder in the browser (Streamlit).
 Run:   python -m streamlit run app.py
 It opens http://localhost:8501 in your browser. Stop it with Ctrl+C in the terminal.
 
-Three tabs:
-  Препоръки - the last scan: which teams fit a rule and which odds you need
-  История   - every pick so far and how it turned out (won vs expected, CLV, profit)
-  Правила   - the situation rules and how they did on old seasons and on this season
-The buttons on the left run the same scripts as the terminal (download_data, features, scanner, tracker,
-situations). Their printed output is shown under "Подробности".
+Pages (tabs):
+  Мачове  - one card per recommended match: verdict, chances, odds needed, form of both teams, why it is listed
+  История - how the picks turned out (won vs expected, CLV, profit)
+  Как работи - plain explanation + the rules and how they did
+One button "Обнови" runs everything: new results -> features -> scan (5 Odds API credits) -> fill in history.
 """
 import contextlib
+import html
 import io
 from datetime import datetime
 
@@ -25,225 +25,299 @@ import features
 import scanner
 import situations
 import tracker
-from config import DATA_DIR, MIN_EDGE
+from config import MATCHES_FILE, MIN_EDGE
 from odds_api import CREDITS_FILE, get_key
 
-LEAGUE_NAMES = {"E0": "Англия", "SP1": "Испания", "D1": "Германия", "I1": "Италия", "F1": "Франция"}
-RULE_NAMES = {   # rule names in Bulgarian (the code keeps the English ones)
-    "fav65 (any strong favourite)": "Силен фаворит (65%+)",
-    "fav65 + win streak 4+": "Фаворит + 4+ поредни победи",
-    "fav65 + win streak 3+": "Фаворит + 3+ поредни победи",
-    "fav65 + form 2.4+ pts/game (last 5)": "Фаворит + форма 2.4+ т. на мач",
-    "fav65 + shot dominance 6+": "Фаворит + доминация по удари",
-    "fav65 at home": "Фаворит домакин",
-}
-SERIES_COLOR = "#257de0"   # one series -> categorical slot 1 of the default chart palette
+LEAGUES = {"E0": ("🏴", "Висша лига"), "SP1": ("🇪🇸", "Ла Лига"), "D1": ("🇩🇪", "Бундеслига"),
+           "I1": ("🇮🇹", "Серия А"), "F1": ("🇫🇷", "Лига 1")}
+WEEKDAYS = ["пон", "вт", "ср", "чет", "пет", "съб", "нед"]
+NEAR = 0.03          # "close to value": best odds at most this much below the odds needed
+
+# Colours: one data series (slot 1 of the chart palette) + fixed status colours, always shown with icon + text
+BLUE, GREY = "#257de0", "#9c9c9c"
+GOOD, WARN, BAD = "#0aac23", "#fbb315", "#dc3c3d"
 
 st.set_page_config(page_title="Edge_Finder", page_icon="⚽", layout="wide")
 
+# Cards are plain HTML. Colours use transparency + "inherit", so they work in light AND dark mode.
+st.markdown(f"""
+<style>
+.card {{border:1px solid rgba(128,128,128,.28); border-radius:14px; padding:16px 18px; margin-bottom:16px;}}
+.card.good {{border-left:6px solid {GOOD};}} .card.warn {{border-left:6px solid {WARN};}}
+.card.none {{border-left:6px solid rgba(128,128,128,.45);}}
+.top {{display:flex; justify-content:space-between; font-size:.85rem; opacity:.75;}}
+.teams {{font-size:1.25rem; font-weight:700; margin:6px 0 2px;}}
+.teams .pick {{text-decoration:underline; text-decoration-color:{BLUE}; text-decoration-thickness:3px;
+               text-underline-offset:4px;}}
+.badge {{display:inline-block; padding:3px 10px; border-radius:999px; font-weight:600; font-size:.85rem;}}
+.badge.good {{background:rgba(10,172,35,.16);}} .badge.warn {{background:rgba(251,179,21,.22);}}
+.badge.none {{background:rgba(128,128,128,.16);}}
+.row {{display:flex; gap:28px; flex-wrap:wrap; margin-top:12px;}}
+.k {{font-size:.78rem; opacity:.7;}} .v {{font-size:1.15rem; font-weight:700;}}
+.bar {{height:8px; border-radius:4px; background:rgba(128,128,128,.18); margin:3px 0 8px; width:220px;}}
+.bar > div {{height:8px; border-radius:4px;}}
+.form {{display:inline-flex; gap:4px; vertical-align:middle;}}
+.dot {{width:22px; height:22px; border-radius:6px; font-size:.72rem; font-weight:700; color:#fff;
+       display:inline-flex; align-items:center; justify-content:center;}}
+.why {{margin-top:10px; font-size:.92rem;}}
+</style>""", unsafe_allow_html=True)
 
+
+# ---------------------------------------------------------------- helpers
 def run(func):
-    """Runs a script's main() and returns what it printed (shown under 'Подробности')."""
+    """Runs a script's main() and returns what it printed."""
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         try:
             func()
-        except SystemExit as stop:          # scripts use sys.exit("message") for clear errors
+        except SystemExit as stop:
             print(stop)
     return out.getvalue()
 
 
+def show_html(text):
+    """Shows an HTML block. Leading spaces are removed: in Markdown, 4+ spaces would turn a line into code."""
+    st.markdown("\n".join(line.strip() for line in text.splitlines()), unsafe_allow_html=True)
+
+
 def file_time(path):
-    return datetime.fromtimestamp(path.stat().st_mtime).strftime("%d.%m.%Y %H:%M") if path.exists() else "никога"
+    return datetime.fromtimestamp(path.stat().st_mtime).strftime("%d.%m %H:%M") if path.exists() else "никога"
 
 
-def rule_bg(name):
-    return RULE_NAMES.get(name, name)
+@st.cache_data
+def load_matches(stamp):
+    """Played matches (stamp = file time, so the cache refreshes when the file changes)."""
+    return pd.read_csv(MATCHES_FILE, parse_dates=["Date"], low_memory=False,
+                       usecols=["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"])
 
 
-# ---------------------------------------------------------------- sidebar: actions
-with st.sidebar:
+def last_games(m, team, before, n=5):
+    """The team's last n games before a date: list of (letter, score text, opponent), oldest first."""
+    g = m[((m["HomeTeam"] == team) | (m["AwayTeam"] == team)) & (m["Date"] < before)].tail(n)
+    out = []
+    for r in g.itertuples():
+        home = r.HomeTeam == team
+        gf, ga = (r.FTHG, r.FTAG) if home else (r.FTAG, r.FTHG)
+        letter = "П" if gf > ga else "Р" if gf == ga else "З"   # победа / равен / загуба
+        out.append((letter, f"{int(gf)}:{int(ga)}", r.AwayTeam if home else r.HomeTeam))
+    return out
+
+
+def form_html(games):
+    colour = {"П": GOOD, "Р": GREY, "З": BAD}
+    dots = "".join(f'<span class="dot" style="background:{colour[l]}" title="{html.escape(s)} срещу '
+                   f'{html.escape(o)}">{l}</span>' for l, s, o in games)
+    return f'<span class="form">{dots}</span>'
+
+
+def verdict(best, need):
+    if pd.notna(best) and best >= need:
+        return "good", "✓ Има стойност"
+    if pd.notna(best) and best >= need - NEAR:
+        return "warn", "≈ Близо"
+    return "none", "— Няма стойност"
+
+
+def why_text(r):
+    """Why this match is listed, in plain words."""
+    parts = [f"пазарът го смята за силен фаворит ({r['mkt']:.0%})"]
+    if r["win_streak"] >= 3:
+        parts.append(f"има {int(r['win_streak'])} поредни победи")
+    if pd.notna(r.get("form5_ppg")) and r["form5_ppg"] >= 2.4:
+        parts.append(f"в отлична форма ({r['form5_ppg']:.1f} точки на мач в последните 5)")
+    if pd.notna(r.get("shot_bal")) and r["shot_bal"] >= 6:
+        parts.append(f"доминира по удари (+{r['shot_bal']:.0f} на мач)")
+    extra = r["p_est"] - r["mkt"]
+    return (f"<b>{html.escape(r['Team'])}</b> " + ", ".join(parts) +
+            f". В минали сезони такива отбори печелят по-често, отколкото казват коефициентите – "
+            f"затова нашата оценка е с {extra * 100:.0f} т. по-висока.")
+
+
+def card(r, m):
+    kind, label = verdict(r["odds_max"], r["min_odds"])
+    flag, league = LEAGUES.get(r["League"], ("", r["League"]))
+    day = f"{WEEKDAYS[r['Date'].weekday()]} {r['Date']:%d.%m}"
+    time = f" · {r['Time']}" if isinstance(r.get("Time"), str) and r["Time"] else ""
+    home, away = r["HomeTeam"], r["AwayTeam"]
+    name = lambda t: f'<span class="pick">{html.escape(t)}</span>' if t == r["Team"] else html.escape(t)
+    best = f"{r['odds_max']:.2f}" if pd.notna(r["odds_max"]) else "—"
+    where = html.escape(r["best_book"]) if isinstance(r.get("best_book"), str) and r["best_book"] else ""
+    show_html(f"""
+<div class="card {kind}">
+  <div class="top"><span>{flag} {league}</span><span>{day}{time}</span></div>
+  <div class="teams">{name(home)} <span style="opacity:.5">–</span> {name(away)}</div>
+  <span class="badge {kind}">{label}</span>
+  <span style="margin-left:8px; font-size:.9rem">Залог: <b>победа на {html.escape(r['Team'])}</b></span>
+  <div class="row">
+    <div><div class="k">Шанс по пазара</div><div class="v">{r['mkt']:.0%}</div>
+         <div class="bar"><div style="width:{r['mkt'] * 100:.0f}%; background:{GREY}"></div></div>
+         <div class="k">Нашата оценка</div><div class="v">{r['p_est']:.0%}</div>
+         <div class="bar"><div style="width:{r['p_est'] * 100:.0f}%; background:{BLUE}"></div></div></div>
+    <div><div class="k">Трябва коефициент поне</div><div class="v">{r['min_odds']:.2f}</div>
+         <div class="k" style="margin-top:10px">Най-добър сега</div><div class="v">{best}</div>
+         <div class="k">{where}</div></div>
+    <div><div class="k">Форма (последни 5, най-новият вдясно)</div>
+         <div style="margin:4px 0">{form_html(last_games(m, home, r['Date']))} &nbsp;{html.escape(home)}</div>
+         <div>{form_html(last_games(m, away, r['Date']))} &nbsp;{html.escape(away)}</div></div>
+  </div>
+  <div class="why">{why_text(r)}</div>
+</div>""")
+
+
+# ---------------------------------------------------------------- header + the one button
+left, right = st.columns([3, 2])
+with left:
     st.title("⚽ Edge_Finder")
-    st.caption("Стойностни залози за победа на фаворит. Само препоръки – никога не залага сам.")
-
-    st.subheader("1. Обнови данните")
-    st.caption(f"Резултати и признаци. Последно: {file_time(features.FEATURES_FILE)}")
-    if st.button("Свали резултатите", width="stretch"):
-        with st.status("Свалям резултатите и пресмятам признаците…", expanded=False) as box:
-            log = run(download_data.main) + run(features.main)
-            box.update(label="Данните са обновени", state="complete")
-        st.session_state["log"] = log
-
-    st.subheader("2. Сканирай")
+    st.caption("Търси фаворити, които печелят по-често, отколкото казват коефициентите. "
+               "Само препоръки – никога не залага сам.")
+with right:
     credits = CREDITS_FILE.read_text(encoding="utf-8").strip() if CREDITS_FILE.exists() else "?"
-    if get_key():
-        st.caption(f"The Odds API: остават **{credits}** кредита (5 на сканиране)")
-    else:
-        st.caption("Няма ключ за The Odds API – ползва fixtures.csv от football-data")
-    if st.button("Сканирай предстоящите мачове", type="primary", width="stretch"):
-        with st.status("Сканирам…", expanded=False) as box:
-            st.session_state["log"] = run(scanner.main)
-            box.update(label="Сканирането приключи", state="complete")
+    st.write("")
+    if st.button("🔄 Обнови", type="primary", width="stretch",
+                 help="Нови резултати → сканиране на предстоящите мачове → история. Използва 5 кредита."):
+        with st.status("Обновявам…", expanded=True) as box:
+            st.write("Свалям резултатите…")
+            log = run(download_data.main) + run(features.main)
+            st.write("Сканирам предстоящите мачове…")
+            log += run(scanner.main)
+            st.write("Попълвам историята…")
+            log += run(tracker.main)
+            box.update(label="Готово", state="complete", expanded=False)
+        st.session_state["log"] = log
+        st.cache_data.clear()
+    source = f"The Odds API · остават {credits} кредита" if get_key() else "football-data (няма ключ за The Odds API)"
+    st.caption(f"Последно сканиране: {file_time(scanner.PICKS_FILE)} · {source}")
 
-    st.subheader("3. Резултати")
-    if st.button("Попълни резултатите в историята", width="stretch"):
-        with st.status("Попълвам резултатите…", expanded=False) as box:
-            st.session_state["log"] = run(tracker.main)
-            box.update(label="Историята е обновена", state="complete")
+tab_matches, tab_history, tab_how = st.tabs(["Мачове", "История", "Как работи"])
 
-    if st.session_state.get("log"):
-        with st.expander("Подробности (какво написаха скриптовете)"):
-            st.code(st.session_state["log"], language=None)
-
-tab_picks, tab_history, tab_rules = st.tabs(["Препоръки", "История", "Правила"])
-
-# ---------------------------------------------------------------- tab 1: picks of the last scan
-with tab_picks:
-    st.header("Препоръки от последното сканиране")
+# ---------------------------------------------------------------- page 1: match cards
+with tab_matches:
     if not scanner.PICKS_FILE.exists():
-        st.info("Още няма сканиране. Натисни **Сканирай предстоящите мачове** вляво.")
+        st.info("Още няма сканиране. Натисни **🔄 Обнови** горе вдясно.")
     else:
         picks = pd.read_csv(scanner.PICKS_FILE, parse_dates=["Date"])
-        st.caption(f"Сканирано на {file_time(scanner.PICKS_FILE)}. Залог = **победа на отбора**. "
-                   f"Стойност има, ако коефициентът е поне колкото „Трябва“ (≥ {MIN_EDGE:.0%} предимство по нашата оценка).")
-        upcoming = picks[picks["Date"] >= pd.Timestamp.today().normalize()].copy()
-        if upcoming.empty:
-            st.info("Мачовете от последното сканиране вече са изиграни. Сканирай отново.")
+        picks = picks[picks["Date"] >= pd.Timestamp.today().normalize()].copy()
+        if picks.empty:
+            st.info("Мачовете от последното сканиране вече са изиграни. Натисни **🔄 Обнови**.")
         else:
-            upcoming["value"] = upcoming["odds_max"] >= upcoming["min_odds"]
+            picks["kind"] = [verdict(b, n)[0] for b, n in zip(picks["odds_max"], picks["min_odds"])]
+            n_good, n_warn = int((picks["kind"] == "good").sum()), int((picks["kind"] == "warn").sum())
             c1, c2, c3 = st.columns(3)
-            c1.metric("Препоръки", len(upcoming))
-            c2.metric("Със стойност сега", int(upcoming["value"].sum()))
-            c3.metric("Най-близо до стойност",
-                      f"{(upcoming['odds_max'] - upcoming['min_odds']).max():+.2f}",
-                      help="Най-добър коефициент минус нужния. Над 0 = има стойност.")
+            c1.metric("✓ Със стойност", n_good)
+            c2.metric("≈ Близо", n_warn, help=f"Най-добрият коефициент е до {NEAR:.2f} под нужния – "
+                                              "провери, може твоят букмейкър да дава малко повече")
+            c3.metric("Фаворити в списъка", len(picks))
 
-            show = pd.DataFrame({
-                "Дата": upcoming["Date"].dt.strftime("%d.%m"),
-                "Лига": upcoming["League"].map(LEAGUE_NAMES),
-                "Залог (победа)": upcoming["Team"],
-                "Срещу": upcoming["Opponent"],
-                "": np.where(upcoming["venue"] == "home", "домакин", "гост"),
-                "Пазар": upcoming["mkt"] * 100,          # as 0-100, so the column can show "68%"
-                "Наша оценка": upcoming["p_est"] * 100,
-                "Трябва": upcoming["min_odds"],
-                "Най-добър": upcoming["odds_max"],
-                "Къде": upcoming["best_book"].fillna(""),
-                "Стойност": np.where(upcoming["value"], "✓ да", "—"),
-                "Серия": upcoming["win_streak"].astype(int),
-                "Правило": upcoming["rule"].map(rule_bg),
-            })
-            only_value = st.toggle("Само със стойност", value=False)
-            if only_value:
-                show = show[upcoming["value"].to_numpy()]
-            st.dataframe(
-                show, hide_index=True, width="stretch",
-                column_config={
-                    "Пазар": st.column_config.NumberColumn(format="%.0f%%", help="Шанс по средните коефициенти, без марж"),
-                    "Наша оценка": st.column_config.NumberColumn(format="%.0f%%", help="Пазар + историческото предимство на правилото (предпазливо)"),
-                    "Трябва": st.column_config.NumberColumn(format="%.2f", help="Най-ниският коефициент, при който залогът има стойност"),
-                    "Най-добър": st.column_config.NumberColumn(format="%.2f", help="Най-високият коефициент при обикновен букмейкър"),
-                },
-            )
-            st.caption("Провери коефициента при твоя букмейкър: ако е поне колкото „Трябва“, залогът има стойност. "
-                       "Коефициентите се менят – гледай живата цена преди решение.")
+            f1, f2 = st.columns([2, 3])
+            show = f1.segmented_control("Покажи", ["Със стойност", "Със стойност и близо", "Всички"],
+                                        default="Със стойност и близо")
+            leagues = f2.pills("Лиги", list(LEAGUES), selection_mode="multi", default=list(LEAGUES),
+                               format_func=lambda c: f"{LEAGUES[c][0]} {LEAGUES[c][1]}")
+            keep = {"Със стойност": ["good"], "Със стойност и близо": ["good", "warn"]}.get(show, ["good", "warn", "none"])
+            view = picks[picks["kind"].isin(keep) & picks["League"].isin(leagues or [])]
+            order = {"good": 0, "warn": 1, "none": 2}
+            view = view.assign(o=view["kind"].map(order)).sort_values(["o", "Date"])
 
-# ---------------------------------------------------------------- tab 2: history
+            if view.empty:
+                st.info("Няма мачове за този избор. Пробвай „Всички“.")
+            m = load_matches(MATCHES_FILE.stat().st_mtime)
+            cols = st.columns(2)
+            for i, (_, r) in enumerate(view.iterrows()):
+                with cols[i % 2]:
+                    card(r, m)
+            st.caption("Провери коефициента у своя букмейкър: ако е поне колкото „Трябва коефициент поне“, "
+                       "залогът има стойност по нашата оценка. Коефициентите се менят до мача.")
+
+# ---------------------------------------------------------------- page 2: history
 with tab_history:
-    st.header("История на препоръките")
     log = tracker.read_log()
+    played = log[log["won"].notna()] if "won" in log.columns else log.iloc[0:0]
     if log.empty:
-        st.info("Още няма записани препоръки. Те се записват автоматично при всяко сканиране.")
+        st.info("Още няма записани препоръки. Записват се сами при всяко обновяване.")
     else:
-        played = log[log["won"].notna()] if "won" in log.columns else log.iloc[0:0]
-        st.caption(f"{len(log)} препоръки, от тях изиграни {len(played)}. "
-                   "Натисни **Попълни резултатите в историята**, за да се добавят новите резултати.")
+        st.caption(f"{len(log)} препоръки досега, от тях изиграни {len(played)}. "
+                   "Резултатите се попълват при **🔄 Обнови** (football-data ги качва ден-два след мача).")
         c1, c2, c3, c4 = st.columns(4)
         if len(played):
-            c1.metric("Спечелени", f"{played['won'].mean():.0%}",
-                      f"{100 * (played['won'].mean() - played['ours'].mean()):+.1f} т. спрямо очакваното",
-                      help="Колко често препоръчаните отбори са печелили спрямо нашата оценка")
-            c2.metric("Очаквано (наша оценка)", f"{played['ours'].mean():.0%}")
+            bets = played[played["best_odds"] >= played["need"]].sort_values("Date", kind="stable")
+            profit = tracker.profit(bets["best_odds"].to_numpy(dtype=float), bets["won"].to_numpy())
             clv = played["clv"].dropna()
+            c1.metric("Спечелени", f"{played['won'].mean():.0%}",
+                      f"{100 * (played['won'].mean() - played['ours'].mean()):+.0f} т. спрямо очакваното")
+            c2.metric("Очаквахме", f"{played['ours'].mean():.0%}")
             c3.metric("CLV", f"{clv.mean():+.1%}" if len(clv) else "—",
                       help="Нашият коефициент спрямо затварящия. Над 0 средно = пазарът се движи към нас. "
                            "Най-сигурният ранен знак за предимство (след ~50 препоръки).")
-            bets = played[played["best_odds"] >= played["need"]].sort_values("Date", kind="stable")
-            profit = tracker.profit(bets["best_odds"].to_numpy(dtype=float), bets["won"].to_numpy())
-            c4.metric("Печалба (залози със стойност)", f"{profit.sum():+.2f} ед.",
-                      f"{len(bets)} залога", delta_color="off",
-                      help="По 1 единица на всяка препоръка със стойност, при най-добрия коефициент")
-
+            c4.metric("Печалба", f"{profit.sum():+.2f} ед.", f"{len(bets)} залога със стойност", delta_color="off")
             if len(bets) >= 2:
                 curve = bets.assign(cum=np.cumsum(profit), n=range(1, len(bets) + 1))
-                st.subheader("Печалба във времето (1 единица на залог)")
                 base = alt.Chart(curve).encode(
                     x=alt.X("n:Q", title="Залог №", axis=alt.Axis(tickMinStep=1, grid=False)),
                     y=alt.Y("cum:Q", title="Печалба (единици)"))
-                line = base.mark_line(color=SERIES_COLOR, strokeWidth=2, point=alt.OverlayMarkDef(size=64, color=SERIES_COLOR))
+                line = base.mark_line(color=BLUE, strokeWidth=2, point=alt.OverlayMarkDef(size=64, color=BLUE))
                 hover = base.mark_point(size=400, opacity=0).encode(tooltip=[
                     alt.Tooltip("Date:T", title="Дата", format="%d.%m.%Y"), alt.Tooltip("Team:N", title="Отбор"),
                     alt.Tooltip("best_odds:Q", title="Коефициент", format=".2f"),
                     alt.Tooltip("cum:Q", title="Печалба общо", format="+.2f")])
-                zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="#9c9c9c", strokeDash=[4, 4]).encode(y="y:Q")
+                zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=GREY, strokeDash=[4, 4]).encode(y="y:Q")
+                st.markdown("**Печалба във времето** (1 единица на залог)")
                 st.altair_chart(zero + line + hover, width="stretch")
         else:
-            c1.metric("Спечелени", "—")
             st.info("Още няма изиграни препоръки.")
 
-        st.subheader("Всички препоръки")
-        table = pd.DataFrame({
-            "Дата": log["Date"].dt.strftime("%d.%m.%Y"),
-            "Лига": log["League"].map(LEAGUE_NAMES),
-            "Залог (победа)": log["Team"],
+        result = log["won"].map({1.0: "✓ победа", 0.0: "✗ загуба"}).fillna("⏳ предстои") if "won" in log else "⏳ предстои"
+        st.dataframe(pd.DataFrame({
+            "Дата": log["Date"].dt.strftime("%d.%m"),
+            "Лига": log["League"].map(lambda c: " ".join(LEAGUES.get(c, ("", c)))),
+            "Залог": log["Team"],
             "Мач": log["HomeTeam"] + " – " + log["AwayTeam"],
-            "Наша оценка": log["ours"] * 100,
-            "Трябва": log["need"],
+            "Резултат": result,
+            "Трябваше": log["need"],
             "Най-добър": log["best_odds"],
             "Стойност": np.where(log["best_odds"] >= log["need"], "✓", "—"),
-            "Резултат": log["won"].map({1.0: "✓ победа", 0.0: "✗"}).fillna("предстои") if "won" in log else "предстои",
             "CLV": log["clv"] * 100 if "clv" in log else np.nan,
-            "Правило": log["rule"].map(rule_bg),
-        }).iloc[::-1]
-        st.dataframe(table, hide_index=True, width="stretch", column_config={
-            "Наша оценка": st.column_config.NumberColumn(format="%.0f%%"),
-            "Трябва": st.column_config.NumberColumn(format="%.2f"),
+        }).iloc[::-1], hide_index=True, width="stretch", column_config={
+            "Трябваше": st.column_config.NumberColumn(format="%.2f"),
             "Най-добър": st.column_config.NumberColumn(format="%.2f"),
             "CLV": st.column_config.NumberColumn(format="%+.1f%%"),
         })
 
-# ---------------------------------------------------------------- tab 3: rules
-with tab_rules:
-    st.header("Правила (ситуации)")
-    st.caption("Всяко правило е избрано само на старите сезони (обучение) и проверено на текущия (тест). "
-               "„Разлика“ = колко по-често отборът печели, отколкото казва пазарът.")
+# ---------------------------------------------------------------- page 3: how it works
+with tab_how:
+    st.markdown(f"""
+**Идеята.** Силните фаворити печелят малко по-често, отколкото казват коефициентите – особено когато са
+в серия от победи. Edge_Finder търси такива мачове и смята **най-ниския коефициент**, при който залогът
+още е изгоден (поне {MIN_EDGE:.0%} предимство по нашата оценка).
+
+**Как да го ползваш.**
+1. Натисни **🔄 Обнови** (2–3 пъти седмично, например вторник и петък).
+2. В **Мачове** виж картите с ✓ или ≈.
+3. Отвори своя букмейкър: ако коефициентът за победа е поне колкото „Трябва коефициент поне“ – има стойност.
+4. След мачовете **История** показва как се справят препоръките.
+
+**Важно.** Предимството е малко (няколко процента), а залозите са на ниски коефициенти – една изненада
+изяжда няколко печалби. Резултатът личи чак след десетки залози. Най-ранният честен знак е **CLV** в Историята.
+""")
+    st.subheader("Правилата и как са се справили")
     if st.button("Провери правилата отново"):
-        with st.spinner("Проверявам правилата…"):
+        with st.spinner("Проверявам…"):
             st.session_state["log"] = run(situations.main)
-    if not situations.REPORT_FILE.exists():
-        st.info("Още няма отчет. Натисни **Провери правилата отново**.")
-    else:
+    if situations.REPORT_FILE.exists():
         rep = pd.read_csv(situations.REPORT_FILE)
         rep = rep[rep["n"] > 0]
-        for part, title in [("train", "Обучение (стари сезони)"), ("test", "Тест (текущ сезон – не е ползван за избора)")]:
-            r = rep[rep["part"] == part]
-            if r.empty:
-                continue
-            st.subheader(title)
-            st.dataframe(pd.DataFrame({
-                "Правило": r["rule"].map(rule_bg),
-                "Минава": np.where(r["passed"], "✓", "—"),
-                "Мачове": r["n"].astype(int),
-                "Спечелени": r["won"] * 100,
-                "Пазар": r["mkt"] * 100,
-                "Разлика (т.)": (r["won"] - r["mkt"]) * 100,
-                "Доходност bet365": r["roi_b365"] * 100,
-                "Доходност най-добър": r["roi_max"] * 100,
-            }), hide_index=True, width="stretch", column_config={
-                "Спечелени": st.column_config.NumberColumn(format="%.1f%%"),
-                "Пазар": st.column_config.NumberColumn(format="%.1f%%"),
-                "Разлика (т.)": st.column_config.NumberColumn(format="%+.1f"),
-                "Доходност bet365": st.column_config.NumberColumn(format="%+.1f%%"),
-                "Доходност най-добър": st.column_config.NumberColumn(format="%+.1f%%"),
-            })
-        st.caption(f"Отчет от {file_time(situations.REPORT_FILE)}.")
+        st.dataframe(pd.DataFrame({
+            "Правило": rep["rule"],
+            "Част": rep["part"].map({"train": "стари сезони", "test": "текущ сезон"}),
+            "Минава": np.where(rep["passed"], "✓", "—"),
+            "Мачове": rep["n"].astype(int),
+            "Спечелени": rep["won"] * 100,
+            "Пазарът казва": rep["mkt"] * 100,
+            "Разлика (т.)": (rep["won"] - rep["mkt"]) * 100,
+        }), hide_index=True, width="stretch", column_config={
+            "Спечелени": st.column_config.NumberColumn(format="%.1f%%"),
+            "Пазарът казва": st.column_config.NumberColumn(format="%.1f%%"),
+            "Разлика (т.)": st.column_config.NumberColumn(format="%+.1f"),
+        })
+    if st.session_state.get("log"):
+        with st.expander("Технически подробности от последното обновяване"):
+            st.code(st.session_state["log"], language=None)

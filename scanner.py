@@ -65,15 +65,17 @@ def get_fixtures():
 
 
 def add_best_bookmaker(picks, fx):
-    """Adds the name of the bookmaker with the best odds for the picked team (The Odds API only)."""
-    picks["best_book"] = ""
-    if "MaxBookH" not in fx.columns:
-        return picks
-    lookup = {(r.HomeTeam, r.AwayTeam): r for r in fx.itertuples()}
+    """Adds the kick-off time and the bookmaker with the best odds for the picked team (from the fixtures)."""
+    picks["best_book"], picks["Time"] = "", ""
+    lookup = {(r["HomeTeam"], r["AwayTeam"]): r for _, r in fx.iterrows()}
     for i, r in picks.iterrows():
-        if (r["HomeTeam"], r["AwayTeam"]) in lookup:
-            side = "H" if r["venue"] == "home" else "A"
-            picks.at[i, "best_book"] = getattr(lookup[(r["HomeTeam"], r["AwayTeam"])], f"MaxBook{side}")
+        f = lookup.get((r["HomeTeam"], r["AwayTeam"]))
+        if f is None:
+            continue
+        picks.at[i, "Time"] = f.get("Time", "") if isinstance(f.get("Time", ""), str) else ""
+        side = "H" if r["venue"] == "home" else "A"
+        if f"MaxBook{side}" in f:
+            picks.at[i, "best_book"] = f[f"MaxBook{side}"]
     return picks
 
 
@@ -155,7 +157,7 @@ def main():
           "best = highest odds at a normal bookmaker (exchanges like Betfair are left out: their prices are before commission).\n"
           "Check your own bookmaker: if it offers at least 'need', the bet has value by our estimate.\n"
           "Odds change: always check the live price before deciding.")
-    cols = ["Date", "League", "HomeTeam", "AwayTeam", "Team", "Opponent", "venue", "mkt", "p_est", "min_odds",
+    cols = ["Date", "Time", "League", "HomeTeam", "AwayTeam", "Team", "Opponent", "venue", "mkt", "p_est", "min_odds",
             "odds_b365", "odds_avg", "odds_max", "best_book", "win_streak", "form5_ppg", "shot_bal", "rule"]
     picks[cols].to_csv(PICKS_FILE, index=False)
     n_new, n_seen = log_picks(picks)
