@@ -72,6 +72,11 @@ st.markdown(f"""
 .dot:focus .tip, .dot:hover .tip {{display:block;}}
 .dot:focus {{box-shadow:0 0 0 2px {BLUE};}}
 .why {{margin-top:10px; font-size:.92rem;}}
+/* Streamlit's own top bar (menu ⋮, Deploy, "Running...") is English and cannot be translated: hide it.
+   Refresh with F5 instead of the menu's "Rerun". */
+header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatusWidget"],
+[data-testid="stDecoration"], #MainMenu {{display:none !important;}}
+.block-container {{padding-top:2rem;}}
 </style>""", unsafe_allow_html=True)
 
 

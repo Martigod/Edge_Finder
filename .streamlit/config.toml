@@ -1,0 +1,7 @@
+# Streamlit settings for app.py
+[client]
+# hide Streamlit's own English menu items (Deploy, Rerun, Settings...) - the app has its own Bulgarian controls
+toolbarMode = "viewer"
+
+[browser]
+gatherUsageStats = false
