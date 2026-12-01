@@ -29,9 +29,12 @@ from config import MATCHES_FILE, MIN_EDGE
 from odds_api import CREDITS_FILE, get_key
 from team_names_bg import bg
 
-LEAGUES = {"E0": ("🏴", "Висша лига"), "SP1": ("🇪🇸", "Ла Лига"), "D1": ("🇩🇪", "Бундеслига"),
-           "I1": ("🇮🇹", "Серия А"), "F1": ("🇫🇷", "Лига 1")}
-WEEKDAYS = ["пон", "вт", "ср", "чет", "пет", "съб", "нед"]
+LEAGUES = {"E0": ("🏴", "Англия · Висша лига"), "SP1": ("🇪🇸", "Испания · Ла Лига"),
+           "D1": ("🇩🇪", "Германия · Бундеслига"), "I1": ("🇮🇹", "Италия · Серия А"),
+           "F1": ("🇫🇷", "Франция · Лига 1")}
+WEEKDAYS = ["понеделник", "вторник", "сряда", "четвъртък", "петък", "събота", "неделя"]
+MONTHS = ["януари", "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври",
+          "ноември", "декември"]
 NEAR = 0.03          # "close to value": best odds at most this much below the odds needed
 
 # Colours: one data series (slot 1 of the chart palette) + fixed status colours, always shown with icon + text
@@ -88,8 +91,17 @@ def show_html(text):
     st.markdown("\n".join(line.strip() for line in text.splitlines()), unsafe_allow_html=True)
 
 
+def bg_date(d, weekday=False):
+    """2026-12-02 -> "2 декември" or, with weekday=True, "сряда, 2 декември"."""
+    text = f"{d.day} {MONTHS[d.month - 1]}"
+    return f"{WEEKDAYS[d.weekday()]}, {text}" if weekday else text
+
+
 def file_time(path):
-    return datetime.fromtimestamp(path.stat().st_mtime).strftime("%d.%m %H:%M") if path.exists() else "никога"
+    if not path.exists():
+        return "никога"
+    t = datetime.fromtimestamp(path.stat().st_mtime)
+    return f"{bg_date(t)}, {t:%H:%M}"
 
 
 @st.cache_data
@@ -146,7 +158,7 @@ def why_text(r):
 def card(r, m):
     kind, label = verdict(r["odds_max"], r["min_odds"])
     flag, league = LEAGUES.get(r["League"], ("", r["League"]))
-    day = f"{WEEKDAYS[r['Date'].weekday()]} {r['Date']:%d.%m}"
+    day = bg_date(r["Date"], weekday=True)
     time = f" · {r['Time']}" if isinstance(r.get("Time"), str) and r["Time"] else ""
     home, away = r["HomeTeam"], r["AwayTeam"]
     name = lambda t: f'<span class="pick">{html.escape(bg(t))}</span>' if t == r["Team"] else html.escape(bg(t))
@@ -260,13 +272,13 @@ with tab_history:
                            "Най-сигурният ранен знак за предимство (след ~50 препоръки).")
             c4.metric("Печалба", f"{profit.sum():+.2f} ед.", f"{len(bets)} залога със стойност", delta_color="off")
             if len(bets) >= 2:
-                curve = bets.assign(cum=np.cumsum(profit), n=range(1, len(bets) + 1))
+                curve = bets.assign(cum=np.cumsum(profit), n=range(1, len(bets) + 1), TeamBG=bets["Team"].map(bg))
                 base = alt.Chart(curve).encode(
                     x=alt.X("n:Q", title="Залог №", axis=alt.Axis(tickMinStep=1, grid=False)),
                     y=alt.Y("cum:Q", title="Печалба (единици)"))
                 line = base.mark_line(color=BLUE, strokeWidth=2, point=alt.OverlayMarkDef(size=64, color=BLUE))
                 hover = base.mark_point(size=400, opacity=0).encode(tooltip=[
-                    alt.Tooltip("Date:T", title="Дата", format="%d.%m.%Y"), alt.Tooltip("Team:N", title="Отбор"),
+                    alt.Tooltip("Date:T", title="Дата", format="%d.%m.%Y"), alt.Tooltip("TeamBG:N", title="Отбор"),
                     alt.Tooltip("best_odds:Q", title="Коефициент", format=".2f"),
                     alt.Tooltip("cum:Q", title="Печалба общо", format="+.2f")])
                 zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=GREY, strokeDash=[4, 4]).encode(y="y:Q")
@@ -277,7 +289,7 @@ with tab_history:
 
         result = log["won"].map({1.0: "✓ победа", 0.0: "✗ загуба"}).fillna("⏳ предстои") if "won" in log else "⏳ предстои"
         st.dataframe(pd.DataFrame({
-            "Дата": log["Date"].dt.strftime("%d.%m"),
+            "Дата": log["Date"].map(bg_date),
             "Лига": log["League"].map(lambda c: " ".join(LEAGUES.get(c, ("", c)))),
             "Залог": log["Team"].map(bg),
             "Мач": log["HomeTeam"].map(bg) + " – " + log["AwayTeam"].map(bg),
