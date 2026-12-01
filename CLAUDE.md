@@ -60,7 +60,8 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
   Advice given: do not pay for API-Football now; finish the player download (python injuries.py on later days).
 - totals.py (2026-12-01): NONE of 8 over/under 2.5 rules passed (all within +-1.5pp of market, ROI -3..-10%).
   Market is efficient on goals totals. BTTS/corners/cards/fouls: no odds (BTTS only via expensive per-event
-  Odds API calls) -> shown in app as fold-out STATISTICS per match, explicitly not as bets.
+  Odds API calls) -> shown in app as fold-out STATISTICS per match, explicitly not as bets: both teams last 10
+  + "В този мач (очаквано)" (attack vs other defence averaged; over 2.5 / BTTS chance by Poisson).
 - tracker.py tested with a simulated scan as of 27.11 (6 picks, 4 won, CLV -2%): too few to mean anything.
 
 ## Known limits

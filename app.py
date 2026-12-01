@@ -156,57 +156,57 @@ def last_games(m, team, before, n=5):
 STAT_GAMES = 10   # match statistics use each team's last 10 games
 
 
-def team_stats(g, team):
-    """Averages over the games in g, seen from `team`'s side."""
+def team_numbers(g, team):
+    """Per-game averages over the games in g, seen from `team`'s side (for = this team, against = opponent)."""
     home = g["HomeTeam"] == team
-    side = lambda h, a: np.where(home, g[h], g[a])      # this team's number
-    other = lambda h, a: np.where(home, g[a], g[h])     # the opponent's number
-    goals = g["FTHG"] + g["FTAG"]
+    mine = lambda h, a: np.where(home, g[h], g[a]).mean()
+    theirs = lambda h, a: np.where(home, g[a], g[h]).mean()
     return {
-        "Мачове": f"{len(g)}",
-        "Вкарани голове": f"{side('FTHG', 'FTAG').mean():.1f}",
-        "Допуснати голове": f"{other('FTHG', 'FTAG').mean():.1f}",
-        "Над 2.5 гола": f"{(goals > 2.5).mean():.0%}",
-        "И двата отбелязват": f"{((g['FTHG'] > 0) & (g['FTAG'] > 0)).mean():.0%}",
-        "Удари": f"{side('HS', 'AS').mean():.1f}",
-        "Корнери (за / срещу)": f"{side('HC', 'AC').mean():.1f} / {other('HC', 'AC').mean():.1f}",
-        "Жълти картони": f"{side('HY', 'AY').mean():.1f}",
-        "Червени картони": f"{side('HR', 'AR').sum():.0f} общо",
-        "Направени фалове": f"{side('HF', 'AF').mean():.1f}",
+        "gf": mine("FTHG", "FTAG"), "ga": theirs("FTHG", "FTAG"),
+        "over": ((g["FTHG"] + g["FTAG"]) > 2.5).mean(), "btts": ((g["FTHG"] > 0) & (g["FTAG"] > 0)).mean(),
+        "sf": mine("HS", "AS"), "sa": theirs("HS", "AS"),
+        "cf": mine("HC", "AC"), "ca": theirs("HC", "AC"),
+        "yel": mine("HY", "AY"), "fouls": mine("HF", "AF"),
     }
 
 
-def league_stats(m, league, before):
-    """The same numbers for an average team of the league this season (for comparison)."""
-    g = m[(m["League"] == league) & (m["Date"] < before) & (m["Date"] >= before - pd.Timedelta(days=200))]
-    goals = g["FTHG"] + g["FTAG"]
-    half = lambda h, a: (g[h].mean() + g[a].mean()) / 2
-    return {
-        "Мачове": f"{len(g)}", "Вкарани голове": f"{half('FTHG', 'FTAG'):.1f}",
-        "Допуснати голове": f"{half('FTHG', 'FTAG'):.1f}", "Над 2.5 гола": f"{(goals > 2.5).mean():.0%}",
-        "И двата отбелязват": f"{((g['FTHG'] > 0) & (g['FTAG'] > 0)).mean():.0%}",
-        "Удари": f"{half('HS', 'AS'):.1f}", "Корнери (за / срещу)": f"{half('HC', 'AC'):.1f}",
-        "Жълти картони": f"{half('HY', 'AY'):.1f}", "Червени картони": "",
-        "Направени фалове": f"{half('HF', 'AF'):.1f}",
-    }
+def poisson_at_most(k, lam):
+    """Chance of at most k goals when lam goals are expected (Poisson distribution)."""
+    return sum(np.exp(-lam) * lam ** i / np.prod(range(1, i + 1)) for i in range(k + 1))
 
 
 def stats_html(m, r):
-    """A fold-out block with both teams' statistics (goals, BTTS, corners, cards, fouls)."""
-    cols = []
-    for team in (r["HomeTeam"], r["AwayTeam"]):
-        g = m[((m["HomeTeam"] == team) | (m["AwayTeam"] == team)) & (m["Date"] < r["Date"])].tail(STAT_GAMES)
-        cols.append(team_stats(g, team))
-    cols.append(league_stats(m, r["League"], r["Date"]))
-    head = "".join(f"<th>{html.escape(x)}</th>" for x in ["", bg(r["HomeTeam"]), bg(r["AwayTeam"]), "Ср. в лигата"])
-    body = "".join(f"<tr><td>{k}</td>" + "".join(f"<td>{c[k]}</td>" for c in cols) + "</tr>"
-                   for k in cols[0] if k != "Мачове")
+    """Fold-out block: both teams' recent numbers, and what they add up to in THIS match.
+    'In this match' = this team's attack against the other team's defence, averaged
+    (e.g. home goals = (home scored + away conceded) / 2)."""
+    h, a = (team_numbers(m[((m["HomeTeam"] == t) | (m["AwayTeam"] == t)) & (m["Date"] < r["Date"])]
+                         .tail(STAT_GAMES), t) for t in (r["HomeTeam"], r["AwayTeam"]))
+    home_goals, away_goals = (h["gf"] + a["ga"]) / 2, (a["gf"] + h["ga"]) / 2
+    exp = lambda f, ag: (h[f] + a[ag]) / 2 + (a[f] + h[ag]) / 2        # both attacks vs both defences
+    rows = [
+        ("Голове (вкарани / допуснати)", f"{h['gf']:.1f} / {h['ga']:.1f}", f"{a['gf']:.1f} / {a['ga']:.1f}",
+         f"<b>{home_goals + away_goals:.1f}</b> общо ({home_goals:.1f} – {away_goals:.1f})"),
+        ("Над 2.5 гола", f"{h['over']:.0%} от мачовете", f"{a['over']:.0%} от мачовете",
+         f"<b>{1 - poisson_at_most(2, home_goals + away_goals):.0%}</b> шанс"),
+        ("И двата отбелязват", f"{h['btts']:.0%} от мачовете", f"{a['btts']:.0%} от мачовете",
+         f"<b>{(1 - np.exp(-home_goals)) * (1 - np.exp(-away_goals)):.0%}</b> шанс"),
+        ("Удари (за / срещу)", f"{h['sf']:.1f} / {h['sa']:.1f}", f"{a['sf']:.1f} / {a['sa']:.1f}",
+         f"<b>{exp('sf', 'sa'):.0f}</b> общо"),
+        ("Корнери (за / срещу)", f"{h['cf']:.1f} / {h['ca']:.1f}", f"{a['cf']:.1f} / {a['ca']:.1f}",
+         f"<b>{exp('cf', 'ca'):.1f}</b> общо"),
+        ("Жълти картони", f"{h['yel']:.1f}", f"{a['yel']:.1f}", f"<b>{h['yel'] + a['yel']:.1f}</b> общо"),
+        ("Направени фалове", f"{h['fouls']:.1f}", f"{a['fouls']:.1f}", f"<b>{h['fouls'] + a['fouls']:.0f}</b> общо"),
+    ]
+    head = "".join(f"<th>{html.escape(x)}</th>" for x in
+                   ["", bg(r["HomeTeam"]), bg(r["AwayTeam"]), "В този мач (очаквано)"])
+    body = "".join(f"<tr><td>{k}</td><td>{x}</td><td>{y}</td><td>{z}</td></tr>" for k, x, y, z in rows)
     return (f'<details class="more"><summary>📊 Статистика за мача: голове, двата отбелязват, корнери, '
             f'картони, фалове</summary><table class="stats"><tr>{head}</tr>{body}</table>'
-            f'<div class="note">Средно на мач в последните {STAT_GAMES} мача на всеки отбор '
-            f'(„Ср. в лигата“ – последните ~6 месеца). Само за информация, не е препоръка за залог: '
-            f'за над/под 2.5 проверката на 5 сезона не намери предимство пред букмейкърите, а за двата '
-            f'отбелязват, корнери, картони и фалове няма коефициенти, с които да се провери.</div></details>')
+            f'<div class="note">Отборите: средно на мач в последните им {STAT_GAMES} мача. „В този мач“: '
+            f'атаката на единия срещу защитата на другия (напр. голове на домакина = (негови вкарани + '
+            f'допуснати от госта) / 2); шансовете са по разпределението на Поасон. Само за информация, не е '
+            f'препоръка за залог: за над/под 2.5 проверката на 5 сезона не намери предимство пред '
+            f'букмейкърите, а за останалите няма коефициенти, с които да се провери.</div></details>')
 
 
 def form_html(games):
