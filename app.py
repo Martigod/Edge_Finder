@@ -24,6 +24,7 @@ import download_data
 import features
 import scanner
 import situations
+from situations import RULE_NAMES_BG
 import tracker
 from config import MATCHES_FILE, MIN_EDGE
 from odds_api import CREDITS_FILE, get_key
@@ -95,6 +96,18 @@ def bg_date(d, weekday=False):
     """2026-12-02 -> "2 декември" or, with weekday=True, "сряда, 2 декември"."""
     text = f"{d.day} {MONTHS[d.month - 1]}"
     return f"{WEEKDAYS[d.weekday()]}, {text}" if weekday else text
+
+
+def result_text(r):
+    """History row -> "✓ победа · Барселона 2:1 Атлетико Мадрид", "✗ загуба · …" or "⏳ предстои"."""
+    if "won" not in r or pd.isna(r["won"]):
+        return "⏳ предстои"
+    word = "✓ победа" if r["won"] == 1 else "✗ загуба"
+    if pd.notna(r.get("home_goals")):
+        if r["home_goals"] == r["away_goals"]:
+            word = "✗ равен"      # the bet (team to win) is lost on a draw too
+        return f"{word} · {bg(r['HomeTeam'])} {int(r['home_goals'])}:{int(r['away_goals'])} {bg(r['AwayTeam'])}"
+    return word
 
 
 def file_time(path):
@@ -267,7 +280,7 @@ with tab_history:
             c1.metric("Спечелени", f"{played['won'].mean():.0%}",
                       f"{100 * (played['won'].mean() - played['ours'].mean()):+.0f} т. спрямо очакваното")
             c2.metric("Очаквахме", f"{played['ours'].mean():.0%}")
-            c3.metric("CLV", f"{clv.mean():+.1%}" if len(clv) else "—",
+            c3.metric("Спрямо затварянето (CLV)", f"{clv.mean():+.1%}" if len(clv) else "—",
                       help="Нашият коефициент спрямо затварящия. Над 0 средно = пазарът се движи към нас. "
                            "Най-сигурният ранен знак за предимство (след ~50 препоръки).")
             c4.metric("Печалба", f"{profit.sum():+.2f} ед.", f"{len(bets)} залога със стойност", delta_color="off")
@@ -287,7 +300,7 @@ with tab_history:
         else:
             st.info("Още няма изиграни препоръки.")
 
-        result = log["won"].map({1.0: "✓ победа", 0.0: "✗ загуба"}).fillna("⏳ предстои") if "won" in log else "⏳ предстои"
+        result = [result_text(r) for _, r in log.iterrows()]
         st.dataframe(pd.DataFrame({
             "Дата": log["Date"].map(bg_date),
             "Лига": log["League"].map(lambda c: " ".join(LEAGUES.get(c, ("", c)))),
@@ -297,11 +310,12 @@ with tab_history:
             "Трябваше": log["need"],
             "Най-добър": log["best_odds"],
             "Стойност": np.where(log["best_odds"] >= log["need"], "✓", "—"),
-            "CLV": log["clv"] * 100 if "clv" in log else np.nan,
+            "Спрямо затварянето": log["clv"] * 100 if "clv" in log else np.nan,
         }).iloc[::-1], hide_index=True, width="stretch", column_config={
             "Трябваше": st.column_config.NumberColumn(format="%.2f"),
             "Най-добър": st.column_config.NumberColumn(format="%.2f"),
-            "CLV": st.column_config.NumberColumn(format="%+.1f%%"),
+            "Спрямо затварянето": st.column_config.NumberColumn(
+                format="%+.1f%%", help="Нашият коефициент спрямо този точно преди мача (CLV). Над 0 = пазарът се е движил към нас."),
         })
 
 # ---------------------------------------------------------------- page 3: how it works
@@ -328,7 +342,7 @@ with tab_how:
         rep = pd.read_csv(situations.REPORT_FILE)
         rep = rep[rep["n"] > 0]
         st.dataframe(pd.DataFrame({
-            "Правило": rep["rule"],
+            "Правило": rep["rule"].map(lambda r: RULE_NAMES_BG.get(r, r)),
             "Част": rep["part"].map({"train": "стари сезони", "test": "текущ сезон"}),
             "Минава": np.where(rep["passed"], "✓", "—"),
             "Мачове": rep["n"].astype(int),
