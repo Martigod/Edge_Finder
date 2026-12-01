@@ -72,6 +72,16 @@ st.markdown(f"""
 .dot:focus .tip, .dot:hover .tip {{display:block;}}
 .dot:focus {{box-shadow:0 0 0 2px {BLUE};}}
 .why {{margin-top:10px; font-size:.92rem;}}
+details.more {{margin-top:12px; border-top:1px solid rgba(128,128,128,.25); padding-top:8px;}}
+details.more summary {{cursor:pointer; font-weight:600; font-size:.92rem; list-style:none;}}
+details.more summary::-webkit-details-marker {{display:none;}}
+details.more summary::before {{content:"▸ "; display:inline-block; width:1em;}}
+details.more[open] summary::before {{content:"▾ ";}}
+table.stats {{border-collapse:collapse; width:100%; margin-top:8px; font-size:.88rem;}}
+table.stats th, table.stats td {{padding:5px 8px; text-align:right; border-bottom:1px solid rgba(128,128,128,.18);}}
+table.stats th:first-child, table.stats td:first-child {{text-align:left; opacity:.8;}}
+table.stats th {{font-weight:700;}}
+.note {{font-size:.78rem; opacity:.7; margin-top:6px;}}
 /* Streamlit's own top bar (menu ⋮, Deploy, "Running...") is English and cannot be translated: hide it.
    Refresh with F5 instead of the menu's "Rerun". */
 header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatusWidget"],
@@ -126,7 +136,8 @@ def file_time(path):
 def load_matches(stamp):
     """Played matches (stamp = file time, so the cache refreshes when the file changes)."""
     return pd.read_csv(MATCHES_FILE, parse_dates=["Date"], low_memory=False,
-                       usecols=["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"])
+                       usecols=["Date", "League", "HomeTeam", "AwayTeam", "FTHG", "FTAG", "HS", "AS",
+                                "HC", "AC", "HF", "AF", "HY", "AY", "HR", "AR"])
 
 
 def last_games(m, team, before, n=5):
@@ -140,6 +151,62 @@ def last_games(m, team, before, n=5):
         letter = "П" if gf > ga else "Р" if gf == ga else "З"   # победа / равен / загуба
         out.append((letter, f"{bg(r.HomeTeam)} {int(r.FTHG)}:{int(r.FTAG)} {bg(r.AwayTeam)}"))
     return out
+
+
+STAT_GAMES = 10   # match statistics use each team's last 10 games
+
+
+def team_stats(g, team):
+    """Averages over the games in g, seen from `team`'s side."""
+    home = g["HomeTeam"] == team
+    side = lambda h, a: np.where(home, g[h], g[a])      # this team's number
+    other = lambda h, a: np.where(home, g[a], g[h])     # the opponent's number
+    goals = g["FTHG"] + g["FTAG"]
+    return {
+        "Мачове": f"{len(g)}",
+        "Вкарани голове": f"{side('FTHG', 'FTAG').mean():.1f}",
+        "Допуснати голове": f"{other('FTHG', 'FTAG').mean():.1f}",
+        "Над 2.5 гола": f"{(goals > 2.5).mean():.0%}",
+        "И двата отбелязват": f"{((g['FTHG'] > 0) & (g['FTAG'] > 0)).mean():.0%}",
+        "Удари": f"{side('HS', 'AS').mean():.1f}",
+        "Корнери (за / срещу)": f"{side('HC', 'AC').mean():.1f} / {other('HC', 'AC').mean():.1f}",
+        "Жълти картони": f"{side('HY', 'AY').mean():.1f}",
+        "Червени картони": f"{side('HR', 'AR').sum():.0f} общо",
+        "Направени фалове": f"{side('HF', 'AF').mean():.1f}",
+    }
+
+
+def league_stats(m, league, before):
+    """The same numbers for an average team of the league this season (for comparison)."""
+    g = m[(m["League"] == league) & (m["Date"] < before) & (m["Date"] >= before - pd.Timedelta(days=200))]
+    goals = g["FTHG"] + g["FTAG"]
+    half = lambda h, a: (g[h].mean() + g[a].mean()) / 2
+    return {
+        "Мачове": f"{len(g)}", "Вкарани голове": f"{half('FTHG', 'FTAG'):.1f}",
+        "Допуснати голове": f"{half('FTHG', 'FTAG'):.1f}", "Над 2.5 гола": f"{(goals > 2.5).mean():.0%}",
+        "И двата отбелязват": f"{((g['FTHG'] > 0) & (g['FTAG'] > 0)).mean():.0%}",
+        "Удари": f"{half('HS', 'AS'):.1f}", "Корнери (за / срещу)": f"{half('HC', 'AC'):.1f}",
+        "Жълти картони": f"{half('HY', 'AY'):.1f}", "Червени картони": "",
+        "Направени фалове": f"{half('HF', 'AF'):.1f}",
+    }
+
+
+def stats_html(m, r):
+    """A fold-out block with both teams' statistics (goals, BTTS, corners, cards, fouls)."""
+    cols = []
+    for team in (r["HomeTeam"], r["AwayTeam"]):
+        g = m[((m["HomeTeam"] == team) | (m["AwayTeam"] == team)) & (m["Date"] < r["Date"])].tail(STAT_GAMES)
+        cols.append(team_stats(g, team))
+    cols.append(league_stats(m, r["League"], r["Date"]))
+    head = "".join(f"<th>{html.escape(x)}</th>" for x in ["", bg(r["HomeTeam"]), bg(r["AwayTeam"]), "Ср. в лигата"])
+    body = "".join(f"<tr><td>{k}</td>" + "".join(f"<td>{c[k]}</td>" for c in cols) + "</tr>"
+                   for k in cols[0] if k != "Мачове")
+    return (f'<details class="more"><summary>📊 Статистика за мача: голове, двата отбелязват, корнери, '
+            f'картони, фалове</summary><table class="stats"><tr>{head}</tr>{body}</table>'
+            f'<div class="note">Средно на мач в последните {STAT_GAMES} мача на всеки отбор '
+            f'(„Ср. в лигата“ – последните ~6 месеца). Само за информация, не е препоръка за залог: '
+            f'за над/под 2.5 проверката на 5 сезона не намери предимство пред букмейкърите, а за двата '
+            f'отбелязват, корнери, картони и фалове няма коефициенти, с които да се провери.</div></details>')
 
 
 def form_html(games):
@@ -201,6 +268,7 @@ def card(r, m):
          <div>{form_html(last_games(m, away, r['Date']))} &nbsp;{html.escape(bg(away))}</div></div>
   </div>
   <div class="why">{why_text(r)}</div>
+  {stats_html(m, r)}
 </div>""")
 
 
