@@ -115,7 +115,7 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 .best .v.good {{color:var(--good);}} .best .v.warn {{color:var(--warn);}} .best .v.bad {{color:var(--bad);}}
 .best .bk {{color:var(--muted); font-size:.72rem; margin-top:8px;}}
 .bars {{margin-top:10px;}}
-.bars .r {{display:grid; grid-template-columns:96px 1fr 40px; align-items:center; gap:8px; font-size:.75rem;
+.bars .r {{display:grid; grid-template-columns:96px 1fr 46px; align-items:center; gap:8px; font-size:.75rem;
           color:var(--muted); margin:3px 0;}}
 .bars .t {{height:6px; border-radius:3px; background:var(--line);}}
 .bars .t > div {{height:6px; border-radius:3px;}}
@@ -180,7 +180,7 @@ details.fold summary .c {{color:var(--muted); font-weight:500; margin-left:auto;
 .tag.ok {{background:rgba(34,197,94,.14); color:#86efac;}}
 .tag.no {{background:rgba(239,68,68,.12); color:#fca5a5;}}
 .tbl td.muted {{color:var(--muted);}}
-.tbl td.off {{color:var(--muted); text-decoration:line-through;}}
+.tbl td.off {{color:var(--muted); opacity:.6;}}
 .tbl .grp td {{background:transparent; color:var(--muted); font-size:.7rem; font-weight:600; text-transform:uppercase;
                letter-spacing:.05em; padding-top:12px;}}
 .note {{color:var(--muted); font-size:.74rem; padding:8px 18px 14px; line-height:1.5;}}
@@ -482,16 +482,17 @@ def edge_class(edge):
 
 def markets_html(rows):
     """Fold-out table with every market of the match."""
-    head = "<tr><th>Пазар</th><th>Коеф.</th><th>Пазарът</th><th>Наша оценка</th><th>Edge</th><th></th></tr>"
+    head = ("<tr><th>Пазар</th><th>Коеф.</th><th title='1 ÷ коефициента: шансът, при който залогът е на нула'>"
+            "Нужен шанс</th><th>Пазарът</th><th>Наша оценка</th><th>Edge</th><th></th></tr>")
     body, group = "", None
     for x in rows:
         if x["group"] != group:
             group = x["group"]
-            body += f'<tr class="grp"><td colspan="6">{group}</td></tr>'
+            body += f'<tr class="grp"><td colspan="7">{group}</td></tr>'
         tag, tip = STATUS[x["status"]]
         tip = x.get("test", tip)
         odds = num(x["odds"], ".2f") + (f'<span class="sub">{html.escape(x["book"])}</span>' if x["book"] else "")
-        ours = num(x["ours"], ".0%")
+        ours = num(x["ours"], ".1%")
         if pd.notna(x["edge"]) and x["status"] == "failed":   # tested, but never made money: no colour
             edge = f'<td class="off">{x["edge"]:+.1%}</td>'
         elif pd.notna(x["edge"]) and x["status"] == "untested":   # not proven: grey, never green
@@ -503,15 +504,18 @@ def markets_html(rows):
         cls = ' class="top"' if x.get("mark") else ""
         logos = "".join(team_logo(t).replace('class="tl"', 'class="ml"') for t in x.get("logos", []))
         body += (f'<tr{cls} title="{html.escape(tip)}"><td><span class="mn">{logos}{html.escape(x["name"])}</span></td><td>{odds}</td>'
+                 f'<td>{num(1 / x["odds"] if pd.notna(x["odds"]) else np.nan, ".1%")}</td>'
                  f'<td>{num(x["mkt"], ".0%")}</td><td>{ours}</td>{edge}<td>{tag}</td></tr>')
     n_odds = sum(pd.notna(x["odds"]) for x in rows)
     return (f'<details class="fold"><summary>Всички пазари<span class="c">{len(rows)} пазара · '
             f'{n_odds} с коефициенти</span></summary><table class="tbl">{head}{body}</table>'
-            f'<div class="note">Коеф. = най-добрият при нормален букмейкър. Пазарът = шанс по средните коефициенти '
-            f'без марж. Наша оценка за 1X2 и над/под 2.5 = как такива шансове са се сбъдвали в минали сезони '
+            f'<div class="note">Коеф. = най-добрият при нормален букмейкър. <b>Нужен шанс</b> = 1 ÷ коеф.: колко често '
+            f'трябва да печели залогът, за да е на нула. Пазарът = шанс по средните коефициенти '
+            f'без марж (затова е по-нисък от нужния шанс – в коефициента има марж). <b>Edge е положителен само когато '
+            f'нашата оценка е над нужния шанс</b>, не над пазара. Наша оценка за 1X2 и над/под 2.5 = как такива шансове са се сбъдвали в минали сезони '
             f'(calibration.py). Edge = наша оценка × коеф. − 1.<br>'
             f'<b>✓ доказано</b> – предимството е проверено на минали сезони. '
-            f'<b>✗ без предимство</b> – проверено: залозите с такъв edge не са печелили, затова е задраскан. '
+            f'<b>✗ без предимство</b> – проверено: залозите с такъв edge не са печелили, затова е блед. '
             f'<b>≈ груба оценка</b> (BTTS, корнери, картони) – edge има, но е от проста сметка по последните '
             f'{STAT_GAMES} мача; не знае съдията и съставите, затова е в сиво. Разлика с пазара над 10 т. '
             f'обикновено значи грешка в сметката, не в букмейкъра. Задръж мишката върху реда за подробности.'
@@ -611,8 +615,9 @@ def best_html(x, home, away):
     tag, tip = STATUS[x["status"]]
     logos = "".join(team_logo(t).replace('class="tl"', 'class="ml"') for t in x.get("logos") or [home, away])
     bars = "".join(f'<div class="r"><span>{lbl}</span><div class="t"><div style="width:{p * 100:.0f}%;'
-                   f'background:{c}"></div></div><span class="p">{p:.0%}</span></div>'
-                   for lbl, p, c in (("Пазарът", x["mkt"], GREY), ("Наша оценка", x["ours"], BLUE)))
+                   f'background:{c}"></div></div><span class="p">{p:.1%}</span></div>'
+                   for lbl, p, c in (("Пазарът", x["mkt"], GREY), ("Нужен шанс", 1 / x["odds"], "#e6e9f0"),
+                                     ("Наша оценка", x["ours"], BLUE)))
     book = f'<div class="bk">Най-добър коефициент: {html.escape(x["book"])}</div>' if x["book"] else ""
     return f"""
 <div class="best">
