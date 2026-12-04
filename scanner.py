@@ -13,7 +13,8 @@ Steps:
 
 Run:  python download_data.py   (refresh results first, so streaks are up to date)
       python scanner.py
-Output: table in the terminal, data/scanner_picks.csv (the picks), data/scanner_all.csv (every upcoming team)
+Output: table in the terminal, data/scanner_picks.csv (the picks), data/scanner_all.csv (every upcoming team),
+        data/scanner_fixtures.csv (upcoming matches with all their odds, for the app)
 NEVER bets by itself - it only gives a list to check by hand.
 """
 import io
@@ -32,6 +33,7 @@ from tracker import LOG_FILE, log_picks
 FIXTURES_URL = "https://www.football-data.co.uk/fixtures.csv"
 PICKS_FILE = DATA_DIR / "scanner_picks.csv"
 ALL_FILE = DATA_DIR / "scanner_all.csv"
+FIXTURES_FILE = DATA_DIR / "scanner_fixtures.csv"   # upcoming matches with all odds (1X2, over/under 2.5) for app.py
 MAX_PROB = 0.97   # never believe a win chance above this
 
 
@@ -99,6 +101,7 @@ def main():
     if fx.empty:
         print("Nothing to scan. (football-data.co.uk usually adds the next round on Tuesday/Friday.)")
         return
+    fx.to_csv(FIXTURES_FILE, index=False)
 
     # Same feature/streak code as the backtest, so live numbers mean the same as tested numbers
     both = pd.concat([matches, fx], ignore_index=True)

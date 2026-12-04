@@ -27,11 +27,12 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - backtest.py       walk-forward (14-day blocks) vs sharp market; log loss, Brier, calibration, simulated bets
 - tune.py           chooses model settings on 2526 (walk-forward), checks on 2627
 - situations.py     pre-written "situation" rules (team to win), chosen on 2223-2526, checked on 2627
-- odds_api.py       The Odds API v4 (regions=eu, markets=h2h, 5 credits/scan of 500/month), key in odds_api_key.txt.
+- odds_api.py       The Odds API v4 (regions=eu, markets=h2h,totals -> 1X2 + over/under 2.5, 10 credits/scan of 500/month), key in odds_api_key.txt.
                     Avg/Max over bookmakers; Max excludes exchanges and country-only books (EXCLUDED_COUNTRIES SE/IT/NL);
                     TEAM_NAMES + automatic matching; unknown names are printed
 - scanner.py        upcoming matches (The Odds API, else football-data fixtures.csv) -> picks fitting passing rules,
-                    need = 1/(ours - MIN_EDGE), best odds + bookmaker; logs picks via tracker.py
+                    need = 1/(ours - MIN_EDGE), best odds + bookmaker; logs picks via tracker.py;
+                    saves data/scanner_fixtures.csv (all odds per upcoming match) for the app
 - tracker.py        data/picks_log.csv (first-seen odds kept); python tracker.py settles from matches.csv:
                     won vs expected, ROI at best odds, CLV = avg odds at scan / closing avg (AvgCH/AvgCA) - 1
 - app.py            Streamlit UI in Bulgarian (python -m streamlit run app.py -> localhost:8501): one "Обнови" button
@@ -71,7 +72,10 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - No leak-test file in the repo; leak check is run ad hoc (build features with/without later matches, compare).
 
 ## Next steps
-1. UI: app.py card redesign (2026-12-01), tested headless with streamlit AppTest; user has not reviewed it yet.
+1. UI: professional dark redesign (2026-12-04, theme in .streamlit/config.toml): each card shows the BEST BET by edge
+   + fold-out 'Всички пазари' (odds, market chance, our estimate, edge, status). Edge ONLY for tested markets
+   (user chose the honest variant): O/U = 'непроверено', BTTS/corners/cards/shots/fouls = expected numbers, no odds.
+   Tested headless only.
 2. Collect real picks with tracker.py; judge by CLV after ~50 picks.
 3. xG from Understat when it is back; finish the injuries starters check.
 

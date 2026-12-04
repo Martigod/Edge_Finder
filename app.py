@@ -5,10 +5,15 @@ Run:   python -m streamlit run app.py
 It opens http://localhost:8501 in your browser. Stop it with Ctrl+C in the terminal.
 
 Pages (tabs):
-  Мачове  - one card per recommended match: verdict, chances, odds needed, form of both teams, why it is listed
+  Мачове  - one card per recommended match: the best bet (by edge) at the top, then a fold-out list of
+            ALL markets of the match (odds, market chance, our estimate, edge, expected numbers)
   История - how the picks turned out (won vs expected, CLV, profit)
   Как работи - plain explanation + the rules and how they did
-One button "Обнови" runs everything: new results -> features -> scan (5 Odds API credits) -> fill in history.
+One button "Обнови" runs everything: new results -> features -> scan (10 Odds API credits) -> fill in history.
+
+Edge is shown ONLY for markets where our estimate was tested on past seasons (the team-to-win rules).
+Other markets show their odds and expected numbers, marked "непроверено" / "няма коефициенти".
+Colours/theme: .streamlit/config.toml (dark) + the CSS below.
 """
 import contextlib
 import html
@@ -37,56 +42,116 @@ WEEKDAYS = ["понеделник", "вторник", "сряда", "четвъ�
 MONTHS = ["януари", "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври",
           "ноември", "декември"]
 NEAR = 0.03          # "close to value": best odds at most this much below the odds needed
+STAT_GAMES = 10      # match statistics use each team's last 10 games
 
-# Colours: one data series (slot 1 of the chart palette) + fixed status colours, always shown with icon + text
-BLUE, GREY = "#257de0", "#9c9c9c"
-GOOD, WARN, BAD = "#0aac23", "#fbb315", "#dc3c3d"
+# Colours: one data series + fixed status colours (always shown with an icon + text, never colour alone)
+BLUE, GREY = "#3b82f6", "#8b93a7"
+GOOD, WARN, BAD = "#22c55e", "#fbb315", "#ef4444"
 
 st.set_page_config(page_title="Edge_Finder", page_icon="⚽", layout="wide")
 
-# Cards are plain HTML. Colours use transparency + "inherit", so they work in light AND dark mode.
+# All cards are plain HTML styled here. Fixed dark theme (see .streamlit/config.toml).
 st.markdown(f"""
 <style>
-.card {{border:1px solid rgba(128,128,128,.28); border-radius:14px; padding:16px 18px; margin-bottom:16px;}}
-.card.good {{border-left:6px solid {GOOD};}} .card.warn {{border-left:6px solid {WARN};}}
-.card.none {{border-left:6px solid rgba(128,128,128,.45);}}
-.top {{display:flex; justify-content:space-between; font-size:.85rem; opacity:.75;}}
-.teams {{font-size:1.25rem; font-weight:700; margin:6px 0 2px;}}
-.teams .pick {{text-decoration:underline; text-decoration-color:{BLUE}; text-decoration-thickness:3px;
-               text-underline-offset:4px;}}
-.badge {{display:inline-block; padding:3px 10px; border-radius:999px; font-weight:600; font-size:.85rem;}}
-.badge.good {{background:rgba(10,172,35,.16);}} .badge.warn {{background:rgba(251,179,21,.22);}}
-.badge.none {{background:rgba(128,128,128,.16);}}
-.row {{display:flex; gap:28px; flex-wrap:wrap; margin-top:12px;}}
-.k {{font-size:.78rem; opacity:.7;}} .v {{font-size:1.15rem; font-weight:700;}}
-.bar {{height:8px; border-radius:4px; background:rgba(128,128,128,.18); margin:3px 0 8px; width:220px;}}
-.bar > div {{height:8px; border-radius:4px;}}
-.form {{display:inline-flex; gap:4px; vertical-align:middle;}}
-.dot {{width:22px; height:22px; border-radius:6px; font-size:.72rem; font-weight:700; color:#fff;
-       display:inline-flex; align-items:center; justify-content:center; position:relative; cursor:pointer;
-       outline:none;}}
-/* click (or hover) on a result square -> a small bubble with the opponent and the score */
-.dot .tip {{display:none; position:absolute; bottom:28px; left:50%; transform:translateX(-50%); z-index:10;
-            white-space:nowrap; padding:5px 9px; border-radius:8px; font-weight:600; font-size:.8rem;
-            background:#262730; color:#fafafa; box-shadow:0 2px 8px rgba(0,0,0,.25);}}
-.dot:focus .tip, .dot:hover .tip {{display:block;}}
-.dot:focus {{box-shadow:0 0 0 2px {BLUE};}}
-.why {{margin-top:10px; font-size:.92rem;}}
-details.more {{margin-top:12px; border-top:1px solid rgba(128,128,128,.25); padding-top:8px;}}
-details.more summary {{cursor:pointer; font-weight:600; font-size:.92rem; list-style:none;}}
-details.more summary::-webkit-details-marker {{display:none;}}
-details.more summary::before {{content:"▸ "; display:inline-block; width:1em;}}
-details.more[open] summary::before {{content:"▾ ";}}
-table.stats {{border-collapse:collapse; width:100%; margin-top:8px; font-size:.88rem;}}
-table.stats th, table.stats td {{padding:5px 8px; text-align:right; border-bottom:1px solid rgba(128,128,128,.18);}}
-table.stats th:first-child, table.stats td:first-child {{text-align:left; opacity:.8;}}
-table.stats th {{font-weight:700;}}
-.note {{font-size:.78rem; opacity:.7; margin-top:6px;}}
-/* Streamlit's own top bar (menu ⋮, Deploy, "Running...") is English and cannot be translated: hide it.
-   Refresh with F5 instead of the menu's "Rerun". */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+:root {{--bg:#0b0f19; --panel:#121827; --panel2:#182033; --line:#232c42; --text:#e6e9f0; --muted:#8b93a7;
+        --blue:{BLUE}; --good:{GOOD}; --warn:{WARN}; --bad:{BAD};}}
+html, body, [class*="st-"], .stMarkdown, button, input {{font-family:'Inter', system-ui, sans-serif !important;}}
+.block-container {{padding-top:1.6rem; max-width:1180px;}}
 header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatusWidget"],
 [data-testid="stDecoration"], #MainMenu {{display:none !important;}}
-.block-container {{padding-top:2rem;}}
+.num {{font-variant-numeric:tabular-nums;}}
+
+/* brand bar */
+.brand {{display:flex; align-items:center; gap:12px;}}
+.logo {{width:38px; height:38px; border-radius:10px; background:linear-gradient(135deg,#3b82f6,#1d4ed8);
+        display:flex; align-items:center; justify-content:center; font-weight:700; color:#fff; font-size:1.05rem;}}
+.brand h1 {{font-size:1.35rem; font-weight:700; margin:0; padding:0; letter-spacing:-.01em;}}
+.brand p {{margin:0; color:var(--muted); font-size:.85rem;}}
+
+/* KPI tiles */
+.kpis {{display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:8px 0 14px;}}
+.kpi {{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px;}}
+.kpi .l {{color:var(--muted); font-size:.78rem; font-weight:500; text-transform:uppercase; letter-spacing:.04em;}}
+.kpi .n {{font-size:1.7rem; font-weight:700; margin-top:2px;}}
+.kpi .s {{color:var(--muted); font-size:.78rem;}}
+
+/* match card */
+.mc {{background:var(--panel); border:1px solid var(--line); border-radius:14px; margin-bottom:16px; overflow:hidden;}}
+.mc-head {{display:flex; justify-content:space-between; align-items:center; padding:10px 18px;
+           border-bottom:1px solid var(--line); color:var(--muted); font-size:.82rem; font-weight:500;}}
+.pill {{display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px;
+        font-size:.78rem; font-weight:600; color:var(--text);}}
+.pill::before {{content:""; width:7px; height:7px; border-radius:50%;}}
+.pill.good {{background:rgba(34,197,94,.14);}} .pill.good::before {{background:var(--good);}}
+.pill.warn {{background:rgba(251,179,21,.14);}} .pill.warn::before {{background:var(--warn);}}
+.pill.none {{background:rgba(139,147,167,.14);}} .pill.none::before {{background:var(--muted);}}
+.mc-body {{display:grid; grid-template-columns:1.25fr 1fr; gap:0;}}
+.fixture {{padding:16px 18px; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px;}}
+.team {{text-align:center;}}
+.team .nm {{font-weight:600; font-size:1.05rem; margin-bottom:8px;}}
+.team .nm.pick {{color:#93c5fd;}}
+.ko {{text-align:center; color:var(--muted); font-size:.78rem;}}
+.ko b {{display:block; color:var(--text); font-size:1.25rem; font-weight:700;}}
+
+/* best bet panel */
+.best {{border-left:1px solid var(--line); padding:14px 18px; background:var(--panel2);}}
+.best .lbl {{color:var(--muted); font-size:.72rem; font-weight:600; text-transform:uppercase; letter-spacing:.05em;}}
+.best .bet {{font-size:1.05rem; font-weight:600; margin:4px 0 10px;}}
+.best .grid {{display:grid; grid-template-columns:repeat(3,1fr); gap:8px;}}
+.best .k {{color:var(--muted); font-size:.72rem;}}
+.best .v {{font-size:1.2rem; font-weight:700;}}
+.best .v.good {{color:var(--good);}} .best .v.warn {{color:var(--warn);}} .best .v.bad {{color:var(--bad);}}
+.best .bk {{color:var(--muted); font-size:.72rem; margin-top:8px;}}
+.bars {{margin-top:10px;}}
+.bars .r {{display:grid; grid-template-columns:96px 1fr 40px; align-items:center; gap:8px; font-size:.75rem;
+          color:var(--muted); margin:3px 0;}}
+.bars .t {{height:6px; border-radius:3px; background:var(--line);}}
+.bars .t > div {{height:6px; border-radius:3px;}}
+.bars .p {{text-align:right; color:var(--text); font-weight:600;}}
+
+/* form squares: click (or hover) one -> bubble with the opponent and the score */
+.form {{display:inline-flex; gap:4px;}}
+.dot {{width:20px; height:20px; border-radius:5px; font-size:.66rem; font-weight:700; color:#fff;
+       display:inline-flex; align-items:center; justify-content:center; position:relative; cursor:pointer; outline:none;}}
+.dot .tip {{display:none; position:absolute; bottom:26px; left:50%; transform:translateX(-50%); z-index:10;
+            white-space:nowrap; padding:5px 9px; border-radius:7px; font-weight:600; font-size:.76rem;
+            background:#e6e9f0; color:#0b0f19; box-shadow:0 4px 14px rgba(0,0,0,.4);}}
+.dot:focus .tip, .dot:hover .tip {{display:block;}}
+.dot:focus {{box-shadow:0 0 0 2px var(--blue);}}
+
+.why {{padding:12px 18px; border-top:1px solid var(--line); color:#c3c9d6; font-size:.86rem; line-height:1.5;}}
+
+/* fold-outs */
+details.fold {{border-top:1px solid var(--line);}}
+details.fold summary {{cursor:pointer; list-style:none; padding:11px 18px; font-weight:600; font-size:.86rem;
+                       display:flex; justify-content:space-between; align-items:center;}}
+details.fold summary:hover {{background:var(--panel2);}}
+details.fold summary::-webkit-details-marker {{display:none;}}
+details.fold summary::after {{content:"›"; color:var(--muted); font-size:1.2rem; transition:transform .15s;}}
+details.fold[open] summary::after {{transform:rotate(90deg);}}
+details.fold summary .c {{color:var(--muted); font-weight:500; margin-left:auto; margin-right:12px; font-size:.78rem;}}
+.tbl {{width:100%; border-collapse:collapse; font-size:.84rem;}}
+.tbl th {{color:var(--muted); font-weight:500; font-size:.72rem; text-transform:uppercase; letter-spacing:.04em;
+          text-align:right; padding:8px 12px; border-bottom:1px solid var(--line); background:var(--panel2);}}
+.tbl td {{text-align:right; padding:9px 12px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums;}}
+.tbl th:first-child, .tbl td:first-child {{text-align:left; padding-left:18px;}}
+.tbl tr:last-child td {{border-bottom:none;}}
+.tbl tr.top td {{background:rgba(59,130,246,.08);}}
+.tbl td.good {{color:var(--good); font-weight:600;}} .tbl td.warn {{color:var(--warn); font-weight:600;}}
+.tbl td.bad {{color:var(--bad); font-weight:600;}}
+.tbl .sub {{display:block; color:var(--muted); font-size:.72rem;}}
+.tag {{display:inline-block; padding:2px 8px; border-radius:6px; font-size:.7rem; font-weight:600;
+       background:var(--line); color:var(--muted);}}
+.tag.ok {{background:rgba(34,197,94,.14); color:#86efac;}}
+.tbl .grp td {{background:transparent; color:var(--muted); font-size:.7rem; font-weight:600; text-transform:uppercase;
+               letter-spacing:.05em; padding-top:12px;}}
+.note {{color:var(--muted); font-size:.74rem; padding:8px 18px 14px; line-height:1.5;}}
+
+@media (max-width: 760px) {{
+  .mc-body {{grid-template-columns:1fr;}} .best {{border-left:none; border-top:1px solid var(--line);}}
+  .kpis {{grid-template-columns:1fr;}} .tbl th:nth-child(4), .tbl td:nth-child(4) {{display:none;}}
+}}
 </style>""", unsafe_allow_html=True)
 
 
@@ -132,12 +197,25 @@ def file_time(path):
     return f"{bg_date(t)}, {t:%H:%M}"
 
 
+def num(x, fmt):
+    """Formats a number, or "—" when it is missing."""
+    return "—" if x is None or pd.isna(x) else format(x, fmt)
+
+
 @st.cache_data
 def load_matches(stamp):
     """Played matches (stamp = file time, so the cache refreshes when the file changes)."""
     return pd.read_csv(MATCHES_FILE, parse_dates=["Date"], low_memory=False,
                        usecols=["Date", "League", "HomeTeam", "AwayTeam", "FTHG", "FTAG", "HS", "AS",
                                 "HC", "AC", "HF", "AF", "HY", "AY", "HR", "AR"])
+
+
+def load_fixtures():
+    """Upcoming matches with all their odds from the last scan: {(home, away): row}."""
+    if not scanner.FIXTURES_FILE.exists():
+        return {}
+    fx = pd.read_csv(scanner.FIXTURES_FILE)
+    return {(r["HomeTeam"], r["AwayTeam"]): r for _, r in fx.iterrows()}
 
 
 def last_games(m, team, before, n=5):
@@ -153,9 +231,15 @@ def last_games(m, team, before, n=5):
     return out
 
 
-STAT_GAMES = 10   # match statistics use each team's last 10 games
+def form_html(games):
+    """Coloured squares П/Р/З. tabindex makes a square clickable: clicking it shows the match in a bubble."""
+    colour = {"П": GOOD, "Р": "#4b5568", "З": BAD}
+    dots = "".join(f'<span class="dot" tabindex="0" style="background:{colour[l]}">{l}'
+                   f'<span class="tip">{html.escape(text)}</span></span>' for l, text in games)
+    return f'<span class="form">{dots}</span>'
 
 
+# ---------------------------------------------------------------- numbers for one match
 def team_numbers(g, team):
     """Per-game averages over the games in g, seen from `team`'s side (for = this team, against = opponent)."""
     home = g["HomeTeam"] == team
@@ -175,54 +259,123 @@ def poisson_at_most(k, lam):
     return sum(np.exp(-lam) * lam ** i / np.prod(range(1, i + 1)) for i in range(k + 1))
 
 
-def stats_html(m, r):
-    """Fold-out block: both teams' recent numbers, and what they add up to in THIS match.
-    'In this match' = this team's attack against the other team's defence, averaged
-    (e.g. home goals = (home scored + away conceded) / 2)."""
+def expectations(m, r):
+    """What both teams' last 10 games add up to in THIS match.
+    Goals/shots/corners: this team's attack against the other team's defence, averaged
+    (home goals = (home scored + away conceded) / 2). Over 2.5 / BTTS chance by Poisson."""
     h, a = (team_numbers(m[((m["HomeTeam"] == t) | (m["AwayTeam"] == t)) & (m["Date"] < r["Date"])]
                          .tail(STAT_GAMES), t) for t in (r["HomeTeam"], r["AwayTeam"]))
-    home_goals, away_goals = (h["gf"] + a["ga"]) / 2, (a["gf"] + h["ga"]) / 2
-    exp = lambda f, ag: (h[f] + a[ag]) / 2 + (a[f] + h[ag]) / 2        # both attacks vs both defences
-    rows = [
-        ("Голове (вкарани / допуснати)", f"{h['gf']:.1f} / {h['ga']:.1f}", f"{a['gf']:.1f} / {a['ga']:.1f}",
-         f"<b>{home_goals + away_goals:.1f}</b> общо ({home_goals:.1f} – {away_goals:.1f})"),
-        ("Над 2.5 гола", f"{h['over']:.0%} от мачовете", f"{a['over']:.0%} от мачовете",
-         f"<b>{1 - poisson_at_most(2, home_goals + away_goals):.0%}</b> шанс"),
-        ("И двата отбелязват", f"{h['btts']:.0%} от мачовете", f"{a['btts']:.0%} от мачовете",
-         f"<b>{(1 - np.exp(-home_goals)) * (1 - np.exp(-away_goals)):.0%}</b> шанс"),
-        ("Удари (за / срещу)", f"{h['sf']:.1f} / {h['sa']:.1f}", f"{a['sf']:.1f} / {a['sa']:.1f}",
-         f"<b>{exp('sf', 'sa'):.0f}</b> общо"),
-        ("Корнери (за / срещу)", f"{h['cf']:.1f} / {h['ca']:.1f}", f"{a['cf']:.1f} / {a['ca']:.1f}",
-         f"<b>{exp('cf', 'ca'):.1f}</b> общо"),
-        ("Жълти картони", f"{h['yel']:.1f}", f"{a['yel']:.1f}", f"<b>{h['yel'] + a['yel']:.1f}</b> общо"),
-        ("Направени фалове", f"{h['fouls']:.1f}", f"{a['fouls']:.1f}", f"<b>{h['fouls'] + a['fouls']:.0f}</b> общо"),
-    ]
-    head = "".join(f"<th>{html.escape(x)}</th>" for x in
-                   ["", bg(r["HomeTeam"]), bg(r["AwayTeam"]), "В този мач (очаквано)"])
-    body = "".join(f"<tr><td>{k}</td><td>{x}</td><td>{y}</td><td>{z}</td></tr>" for k, x, y, z in rows)
-    return (f'<details class="more"><summary>📊 Статистика за мача: голове, двата отбелязват, корнери, '
-            f'картони, фалове</summary><table class="stats"><tr>{head}</tr>{body}</table>'
-            f'<div class="note">Отборите: средно на мач в последните им {STAT_GAMES} мача. „В този мач“: '
-            f'атаката на единия срещу защитата на другия (напр. голове на домакина = (негови вкарани + '
-            f'допуснати от госта) / 2); шансовете са по разпределението на Поасон. Само за информация, не е '
-            f'препоръка за залог: за над/под 2.5 проверката на 5 сезона не намери предимство пред '
-            f'букмейкърите, а за останалите няма коефициенти, с които да се провери.</div></details>')
+    hg, ag = (h["gf"] + a["ga"]) / 2, (a["gf"] + h["ga"]) / 2
+    both = lambda f, ag_: (h[f] + a[ag_]) / 2 + (a[f] + h[ag_]) / 2
+    return dict(h=h, a=a, hg=hg, ag=ag, goals=hg + ag, over=1 - poisson_at_most(2, hg + ag),
+                btts=(1 - np.exp(-hg)) * (1 - np.exp(-ag)), shots=both("sf", "sa"), corners=both("cf", "ca"),
+                yellows=h["yel"] + a["yel"], fouls=h["fouls"] + a["fouls"])
 
 
-def form_html(games):
-    """Coloured squares П/Р/З. tabindex makes a square clickable: clicking it shows the match in a bubble."""
-    colour = {"П": GOOD, "Р": GREY, "З": BAD}
-    dots = "".join(f'<span class="dot" tabindex="0" style="background:{colour[l]}">{l}'
-                   f'<span class="tip">{html.escape(text)}</span></span>' for l, text in games)
-    return f'<span class="form">{dots}</span>'
+def fair(odds):
+    """Average odds of all outcomes of one market -> chances without the bookmaker's margin."""
+    inv = np.array([1 / o if pd.notna(o) and o > 0 else np.nan for o in odds])
+    return inv / inv.sum() if not np.isnan(inv).any() else [np.nan] * len(odds)
+
+
+def market_rows(r, f, e):
+    """All markets of the match. Each row: group, name, odds, book, mkt, ours, edge, status.
+    edge (= ours x odds - 1, expected return per unit) is filled ONLY when 'ours' was tested on past seasons."""
+    home, away, team = r["HomeTeam"], r["AwayTeam"], r["Team"]
+    g = (lambda c: f.get(c, np.nan)) if f is not None else (lambda c: np.nan)
+    book = lambda c: g(c) if isinstance(g(c), str) else ""
+    rows = []
+
+    p1x2 = fair([g("AvgH"), g("AvgD"), g("AvgA")])
+    for side, name, p in (("H", f"Победа {bg(home)}", p1x2[0]), ("D", "Равен", p1x2[1]),
+                          ("A", f"Победа {bg(away)}", p1x2[2])):
+        picked = side in "HA" and (home if side == "H" else away) == team
+        if picked:   # the rule's bet: tested estimate -> real edge
+            odds = r["odds_max"]
+            rows.append(dict(group="Краен изход", name=name, odds=odds, book=r.get("best_book", ""),
+                             mkt=r["mkt"], ours=r["p_est"], edge=r["p_est"] * odds - 1 if pd.notna(odds) else np.nan,
+                             status="tested", need=r["min_odds"]))
+        else:
+            rows.append(dict(group="Краен изход", name=name, odds=g(f"Max{side}"), book=book(f"MaxBook{side}"),
+                             mkt=p, ours=np.nan, edge=np.nan, status="nomodel"))
+
+    pou = fair([g("Avg>2.5"), g("Avg<2.5")])
+    rows.append(dict(group="Голове", name="Над 2.5 гола", odds=g("Max>2.5"), book=book("MaxBook>2.5"),
+                     mkt=pou[0], ours=e["over"], edge=np.nan, status="untested"))
+    rows.append(dict(group="Голове", name="Под 2.5 гола", odds=g("Max<2.5"), book=book("MaxBook<2.5"),
+                     mkt=pou[1], ours=1 - e["over"], edge=np.nan, status="untested"))
+    rows.append(dict(group="Голове", name="И двата отбора отбелязват", odds=np.nan, book="",
+                     mkt=np.nan, ours=e["btts"], edge=np.nan, status="noodds"))
+    for name, val, fmt in (("Голове общо", e["goals"], ".1f"), ("Удари общо", e["shots"], ".0f"),
+                           ("Корнери общо", e["corners"], ".1f"), ("Жълти картони общо", e["yellows"], ".1f"),
+                           ("Фалове общо", e["fouls"], ".0f")):
+        rows.append(dict(group="Статистика", name=name, odds=np.nan, book="", mkt=np.nan, ours=np.nan,
+                         edge=np.nan, status="noodds", expected=format(val, fmt)))
+    return rows
+
+
+STATUS = {"tested": ('<span class="tag ok">✓ проверено</span>', "Оценката е тествана на 5 сезона"),
+          "nomodel": ('<span class="tag">без модел</span>', "Нямаме собствена оценка – само пазарът"),
+          "untested": ('<span class="tag">непроверено</span>',
+                       "Простата сметка не е по-точна от пазара (тест на 5 сезона: няма предимство)"),
+          "noodds": ('<span class="tag">няма коеф.</span>', "Безплатните източници нямат коефициенти за това")}
+
+
+def edge_class(edge):
+    return "good" if edge >= MIN_EDGE else "warn" if edge >= 0 else "bad"
+
+
+def markets_html(rows):
+    """Fold-out table with every market of the match."""
+    head = "<tr><th>Пазар</th><th>Коеф.</th><th>Пазарът</th><th>Наша оценка</th><th>Edge</th><th></th></tr>"
+    body, group = "", None
+    for x in rows:
+        if x["group"] != group:
+            group = x["group"]
+            body += f'<tr class="grp"><td colspan="6">{group}</td></tr>'
+        tag, tip = STATUS[x["status"]]
+        odds = num(x["odds"], ".2f") + (f'<span class="sub">{html.escape(x["book"])}</span>' if x["book"] else "")
+        ours = f'≈ {x["expected"]}' if "expected" in x else num(x["ours"], ".0%")
+        if pd.notna(x["edge"]):
+            edge = f'<td class="{edge_class(x["edge"])}">{x["edge"]:+.1%}</td>'
+        else:
+            edge = "<td>—</td>"
+        cls = ' class="top"' if x["status"] == "tested" else ""
+        body += (f'<tr{cls} title="{html.escape(tip)}"><td>{html.escape(x["name"])}</td><td>{odds}</td>'
+                 f'<td>{num(x["mkt"], ".0%")}</td><td>{ours}</td>{edge}<td>{tag}</td></tr>')
+    n_odds = sum(pd.notna(x["odds"]) for x in rows)
+    return (f'<details class="fold"><summary>Всички пазари<span class="c">{len(rows)} пазара · '
+            f'{n_odds} с коефициенти</span></summary><table class="tbl">{head}{body}</table>'
+            f'<div class="note">Коеф. = най-добрият при нормален букмейкър. Пазарът = шанс по средните коефициенти '
+            f'без марж. Edge = наша оценка × коеф. − 1 (очаквана печалба на 1 единица) – показва се само където '
+            f'оценката ни е проверена на минали сезони. За над/под 2.5 проверката не намери предимство пред '
+            f'букмейкърите, затова там е „непроверено“. „≈“ = очаквано за мача от последните {STAT_GAMES} мача '
+            f'на двата отбора (атаката на единия срещу защитата на другия).</div></details>')
+
+
+def teams_html(e, r):
+    """Fold-out table: both teams' recent per-game numbers."""
+    h, a = e["h"], e["a"]
+    rows = [("Голове вкарани / допуснати", f"{h['gf']:.1f} / {h['ga']:.1f}", f"{a['gf']:.1f} / {a['ga']:.1f}"),
+            ("Мачове с над 2.5 гола", f"{h['over']:.0%}", f"{a['over']:.0%}"),
+            ("Мачове с гол и за двата", f"{h['btts']:.0%}", f"{a['btts']:.0%}"),
+            ("Удари за / срещу", f"{h['sf']:.1f} / {h['sa']:.1f}", f"{a['sf']:.1f} / {a['sa']:.1f}"),
+            ("Корнери за / срещу", f"{h['cf']:.1f} / {h['ca']:.1f}", f"{a['cf']:.1f} / {a['ca']:.1f}"),
+            ("Жълти картони", f"{h['yel']:.1f}", f"{a['yel']:.1f}"),
+            ("Направени фалове", f"{h['fouls']:.1f}", f"{a['fouls']:.1f}")]
+    head = (f"<tr><th>Средно на мач</th><th>{html.escape(bg(r['HomeTeam']))}</th>"
+            f"<th>{html.escape(bg(r['AwayTeam']))}</th></tr>")
+    body = "".join(f"<tr><td>{k}</td><td>{x}</td><td>{y}</td></tr>" for k, x, y in rows)
+    return (f'<details class="fold"><summary>Статистика на отборите<span class="c">последни {STAT_GAMES} мача'
+            f'</span></summary><table class="tbl">{head}{body}</table></details>')
 
 
 def verdict(best, need):
     if pd.notna(best) and best >= need:
-        return "good", "✓ Има стойност"
+        return "good", "Има стойност"
     if pd.notna(best) and best >= need - NEAR:
-        return "warn", "≈ Близо"
-    return "none", "— Няма стойност"
+        return "warn", "Близо до стойност"
+    return "none", "Няма стойност"
 
 
 def why_text(r):
@@ -240,49 +393,71 @@ def why_text(r):
             f"затова нашата оценка е с {extra * 100:.0f} т. по-висока.")
 
 
-def card(r, m):
+def best_html(x):
+    """The panel with the best bet: the tested market with the highest edge."""
+    edge = x["edge"]
+    edge_txt = f'<div class="v {edge_class(edge)}">{edge:+.1%}</div>' if pd.notna(edge) else '<div class="v">—</div>'
+    bars = "".join(f'<div class="r"><span>{lbl}</span><div class="t"><div style="width:{p * 100:.0f}%;'
+                   f'background:{c}"></div></div><span class="p">{p:.0%}</span></div>'
+                   for lbl, p, c in (("Пазарът", x["mkt"], GREY), ("Наша оценка", x["ours"], BLUE)))
+    book = f'<div class="bk">Най-добър коефициент: {html.escape(x["book"])}</div>' if x["book"] else ""
+    return f"""
+<div class="best">
+  <div class="lbl">Най-добър залог</div>
+  <div class="bet">{html.escape(x['name'])}</div>
+  <div class="grid">
+    <div><div class="k">Edge</div>{edge_txt}</div>
+    <div><div class="k">Коеф. сега</div><div class="v num">{num(x['odds'], '.2f')}</div></div>
+    <div><div class="k">Нужен поне</div><div class="v num">{x['need']:.2f}</div></div>
+  </div>
+  <div class="bars">{bars}</div>
+  {book}
+</div>"""
+
+
+def card(r, m, fixtures):
     kind, label = verdict(r["odds_max"], r["min_odds"])
     flag, league = LEAGUES.get(r["League"], ("", r["League"]))
-    day = bg_date(r["Date"], weekday=True)
-    time = f" · {r['Time']}" if isinstance(r.get("Time"), str) and r["Time"] else ""
+    time = r["Time"] if isinstance(r.get("Time"), str) and r["Time"] else "—"
     home, away = r["HomeTeam"], r["AwayTeam"]
-    name = lambda t: f'<span class="pick">{html.escape(bg(t))}</span>' if t == r["Team"] else html.escape(bg(t))
-    best = f"{r['odds_max']:.2f}" if pd.notna(r["odds_max"]) else "—"
-    where = html.escape(r["best_book"]) if isinstance(r.get("best_book"), str) and r["best_book"] else ""
+    e = expectations(m, r)
+    rows = market_rows(r, fixtures.get((home, away)), e)
+    tested = [x for x in rows if x["status"] == "tested"]
+    best = max(tested, key=lambda x: x["edge"] if pd.notna(x["edge"]) else -9)
+
+    def team(t):
+        cls = "nm pick" if t == r["Team"] else "nm"
+        return (f'<div class="team"><div class="{cls}">{html.escape(bg(t))}</div>'
+                f'{form_html(last_games(m, t, r["Date"]))}</div>')
+
     show_html(f"""
-<div class="card {kind}">
-  <div class="top"><span>{flag} {league}</span><span>{day}{time}</span></div>
-  <div class="teams">{name(home)} <span style="opacity:.5">–</span> {name(away)}</div>
-  <span class="badge {kind}">{label}</span>
-  <span style="margin-left:8px; font-size:.9rem">Залог: <b>победа на {html.escape(bg(r['Team']))}</b></span>
-  <div class="row">
-    <div><div class="k">Шанс по пазара</div><div class="v">{r['mkt']:.0%}</div>
-         <div class="bar"><div style="width:{r['mkt'] * 100:.0f}%; background:{GREY}"></div></div>
-         <div class="k">Нашата оценка</div><div class="v">{r['p_est']:.0%}</div>
-         <div class="bar"><div style="width:{r['p_est'] * 100:.0f}%; background:{BLUE}"></div></div></div>
-    <div><div class="k">Трябва коефициент поне</div><div class="v">{r['min_odds']:.2f}</div>
-         <div class="k" style="margin-top:10px">Най-добър сега</div><div class="v">{best}</div>
-         <div class="k">{where}</div></div>
-    <div><div class="k">Форма (последни 5, най-новият вдясно) – натисни за резултата</div>
-         <div style="margin:4px 0">{form_html(last_games(m, home, r['Date']))} &nbsp;{html.escape(bg(home))}</div>
-         <div>{form_html(last_games(m, away, r['Date']))} &nbsp;{html.escape(bg(away))}</div></div>
+<div class="mc">
+  <div class="mc-head"><span>{flag} {league}</span><span class="pill {kind}">{label}</span></div>
+  <div class="mc-body">
+    <div class="fixture">{team(home)}<div class="ko"><b>{time}</b>{bg_date(r['Date'], weekday=True)}</div>{team(away)}</div>
+    {best_html(best)}
   </div>
   <div class="why">{why_text(r)}</div>
-  {stats_html(m, r)}
+  {markets_html(rows)}
+  {teams_html(e, r)}
 </div>""")
 
 
+def kpis_html(items):
+    tiles = "".join(f'<div class="kpi"><div class="l">{l}</div><div class="n num">{n}</div><div class="s">{s}</div></div>'
+                    for l, n, s in items)
+    return f'<div class="kpis">{tiles}</div>'
+
+
 # ---------------------------------------------------------------- header + the one button
-left, right = st.columns([3, 2])
+left, right = st.columns([3, 2], vertical_alignment="center")
 with left:
-    st.title("⚽ Edge_Finder")
-    st.caption("Търси фаворити, които печелят по-често, отколкото казват коефициентите. "
-               "Само препоръки – никога не залага сам.")
+    show_html("""<div class="brand"><div class="logo">EF</div><div><h1>Edge Finder</h1>
+<p>Фаворити, които печелят по-често, отколкото казват коефициентите · само препоръки, никога не залага сам</p></div></div>""")
 with right:
     credits = CREDITS_FILE.read_text(encoding="utf-8").strip() if CREDITS_FILE.exists() else "?"
-    st.write("")
-    if st.button("🔄 Обнови", type="primary", width="stretch",
-                 help="Нови резултати → сканиране на предстоящите мачове → история. Използва 5 кредита."):
+    if st.button("Обнови данните", type="primary", width="stretch", icon=":material/refresh:",
+                 help="Нови резултати → сканиране на предстоящите мачове → история. Използва 10 кредита."):
         with st.status("Обновявам…", expanded=True) as box:
             st.write("Свалям резултатите…")
             log = run(download_data.main) + run(features.main)
@@ -293,35 +468,32 @@ with right:
             box.update(label="Готово", state="complete", expanded=False)
         st.session_state["log"] = log
         st.cache_data.clear()
-    source = f"The Odds API · остават {credits} кредита" if get_key() else "football-data (няма ключ за The Odds API)"
-    st.caption(f"Последно сканиране: {file_time(scanner.PICKS_FILE)} · {source}")
+    source = f"The Odds API · {credits} кредита" if get_key() else "football-data (няма ключ за The Odds API)"
+    st.caption(f"Последно: {file_time(scanner.PICKS_FILE)} · {source}")
 
 tab_matches, tab_history, tab_how = st.tabs(["Мачове", "История", "Как работи"])
 
 # ---------------------------------------------------------------- page 1: match cards
 with tab_matches:
     if not scanner.PICKS_FILE.exists():
-        st.info("Още няма сканиране. Натисни **🔄 Обнови** горе вдясно.")
+        st.info("Още няма сканиране. Натисни **Обнови данните** горе вдясно.")
     else:
         picks = pd.read_csv(scanner.PICKS_FILE, parse_dates=["Date"])
         picks = picks[picks["Date"] >= pd.Timestamp.today().normalize()].copy()
         if picks.empty:
-            st.info("Мачовете от последното сканиране вече са изиграни. Натисни **🔄 Обнови**.")
+            st.info("Мачовете от последното сканиране вече са изиграни. Натисни **Обнови данните**.")
         else:
             picks["kind"] = [verdict(b, n)[0] for b, n in zip(picks["odds_max"], picks["min_odds"])]
             n_good, n_warn = int((picks["kind"] == "good").sum()), int((picks["kind"] == "warn").sum())
-            c1, c2, c3 = st.columns(3)
-            c1.metric("✓ Със стойност", n_good)
-            c2.metric("≈ Близо", n_warn, help=f"Най-добрият коефициент е до {NEAR:.2f} под нужния – "
-                                              "провери, може твоят букмейкър да дава малко повече")
-            c3.metric("Фаворити в списъка", len(picks))
+            show_html(kpis_html([("Със стойност", n_good, f"edge поне {MIN_EDGE:.0%} при най-добрия коефициент"),
+                                 ("Близо до стойност", n_warn, f"до {NEAR:.2f} под нужния коефициент"),
+                                 ("Мачове в списъка", len(picks), "отговарят на проверено правило")]))
 
             f1, f2 = st.columns([2, 3])
-            show = f1.segmented_control("Покажи", ["Със стойност", "Със стойност и близо", "Всички"],
-                                        default="Със стойност и близо")
+            show = f1.segmented_control("Покажи", ["Със стойност", "И близо", "Всички"], default="И близо")
             leagues = f2.pills("Лиги", list(LEAGUES), selection_mode="multi", default=list(LEAGUES),
-                               format_func=lambda c: f"{LEAGUES[c][0]} {LEAGUES[c][1]}")
-            keep = {"Със стойност": ["good"], "Със стойност и близо": ["good", "warn"]}.get(show, ["good", "warn", "none"])
+                               format_func=lambda c: f"{LEAGUES[c][0]} {LEAGUES[c][1].split(' · ')[0]}")
+            keep = {"Със стойност": ["good"], "И близо": ["good", "warn"]}.get(show, ["good", "warn", "none"])
             view = picks[picks["kind"].isin(keep) & picks["League"].isin(leagues or [])]
             order = {"good": 0, "warn": 1, "none": 2}
             view = view.assign(o=view["kind"].map(order)).sort_values(["o", "Date"])
@@ -329,11 +501,10 @@ with tab_matches:
             if view.empty:
                 st.info("Няма мачове за този избор. Пробвай „Всички“.")
             m = load_matches(MATCHES_FILE.stat().st_mtime)
-            cols = st.columns(2)
-            for i, (_, r) in enumerate(view.iterrows()):
-                with cols[i % 2]:
-                    card(r, m)
-            st.caption("Провери коефициента у своя букмейкър: ако е поне колкото „Трябва коефициент поне“, "
+            fixtures = load_fixtures()
+            for _, r in view.iterrows():
+                card(r, m, fixtures)
+            st.caption("Провери коефициента у своя букмейкър: ако е поне колкото „Нужен поне“, "
                        "залогът има стойност по нашата оценка. Коефициентите се менят до мача.")
 
 # ---------------------------------------------------------------- page 2: history
@@ -344,7 +515,7 @@ with tab_history:
         st.info("Още няма записани препоръки. Записват се сами при всяко обновяване.")
     else:
         st.caption(f"{len(log)} препоръки досега, от тях изиграни {len(played)}. "
-                   "Резултатите се попълват при **🔄 Обнови** (football-data ги качва ден-два след мача).")
+                   "Резултатите се попълват при **Обнови данните** (football-data ги качва ден-два след мача).")
         c1, c2, c3, c4 = st.columns(4)
         if len(played):
             bets = played[played["best_odds"] >= played["need"]].sort_values("Date", kind="stable")
@@ -399,7 +570,7 @@ with tab_how:
 още е изгоден (поне {MIN_EDGE:.0%} предимство по нашата оценка).
 
 **Как да го ползваш.**
-1. Натисни **🔄 Обнови** (2–3 пъти седмично, например вторник и петък).
+1. Натисни **Обнови данните** (2–3 пъти седмично, например вторник и петък).
 2. В **Мачове** виж картите с ✓ или ≈.
 3. Отвори своя букмейкър: ако коефициентът за победа е поне колкото „Трябва коефициент поне“ – има стойност.
 4. След мачовете **История** показва как се справят препоръките.

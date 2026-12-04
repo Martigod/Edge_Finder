@@ -1,8 +1,8 @@
 """
 odds_api.py - fresh pre-match odds from The Odds API (https://the-odds-api.com).
 
-Free plan: 500 credits per month. One scan = 1 credit per league = 5 credits
-(region "eu", market "h2h" = 1X2). So ~100 scans per month - plenty for 2-3 scans a week.
+Free plan: 500 credits per month. One scan = 2 credits per league = 10 credits
+(region "eu", markets "h2h" = 1X2 and "totals" = over/under goals). ~50 scans per month.
 
 Your key: put it in a file called odds_api_key.txt in the project folder (one line, nothing else),
 or set the environment variable ODDS_API_KEY. NEVER share the key or upload it anywhere.
@@ -115,6 +115,22 @@ def make_name_matcher(known_teams):
     return match
 
 
+def add_best(row, prices, titles, sides):
+    """Adds Avg<side>, Max<side>, MaxBook<side> for each side (e.g. ">2.5") from {bookmaker: [odds...]}."""
+    usable = {k: v for k, v in prices.items() if not is_exchange(k) and not is_country_only(titles[k])}
+    for k, side in enumerate(sides):
+        if not prices:
+            row[f"Avg{side}"] = row[f"Max{side}"] = np.nan
+            row[f"MaxBook{side}"] = ""
+            continue
+        row[f"Avg{side}"] = np.mean([v[k] for v in prices.values()])
+        pool = usable or prices
+        best = max(v[k] for v in pool.values())
+        row[f"Max{side}"] = best
+        names = [titles[b] for b, v in pool.items() if v[k] == best]
+        row[f"MaxBook{side}"] = ", ".join(names[:3]) + (" +more" if len(names) > 3 else "")
+
+
 def event_rows(events, league, match_name, unknown):
     """Turns The Odds API events into fixture rows (one per match)."""
     rows = []
@@ -130,17 +146,21 @@ def event_rows(events, league, match_name, unknown):
         if home is None or away is None:
             continue
 
-        # collect 1X2 odds per bookmaker: [home, draw, away]
-        prices, titles = {}, {}
+        # collect odds per bookmaker: 1X2 [home, draw, away] and over/under 2.5 goals [over, under]
+        prices, totals, titles = {}, {}, {}
         for bm in ev.get("bookmakers", []):
+            titles[bm["key"]] = bm.get("title", bm["key"])
             for market in bm.get("markets", []):
-                if market["key"] != "h2h":
-                    continue
-                o = {x["name"]: x["price"] for x in market["outcomes"]}
-                trio = [o.get(ev["home_team"]), o.get("Draw"), o.get(ev["away_team"])]
-                if all(trio):
-                    prices[bm["key"]] = trio
-                    titles[bm["key"]] = bm.get("title", bm["key"])
+                if market["key"] == "h2h":
+                    o = {x["name"]: x["price"] for x in market["outcomes"]}
+                    trio = [o.get(ev["home_team"]), o.get("Draw"), o.get(ev["away_team"])]
+                    if all(trio):
+                        prices[bm["key"]] = trio
+                elif market["key"] == "totals":
+                    o = {x["name"]: x["price"] for x in market["outcomes"] if x.get("point") == 2.5}
+                    pair = [o.get("Over"), o.get("Under")]
+                    if all(pair):
+                        totals[bm["key"]] = pair
         if not prices:
             continue
         all_odds = np.array(list(prices.values()), dtype=float)
@@ -162,6 +182,7 @@ def event_rows(events, league, match_name, unknown):
             row[f"MaxBook{side}"] = ", ".join(titles[b] for b, v in normal.items() if v[k] == best)
             if row[f"MaxBook{side}"].count(",") >= 3:
                 row[f"MaxBook{side}"] = ", ".join(row[f"MaxBook{side}"].split(", ")[:3]) + " +more"
+        add_best(row, totals, titles, [">2.5", "<2.5"])
         for bm_key, prefix in BOOKMAKERS.items():
             for k, side in enumerate("HDA"):
                 row[f"{prefix}{side}"] = prices[bm_key][k] if bm_key in prices else np.nan
@@ -180,7 +201,7 @@ def fetch_fixtures(key=None):
         known = set(matches.loc[matches["League"] == league, "HomeTeam"]) | \
                 set(matches.loc[matches["League"] == league, "AwayTeam"])
         response = requests.get(API_URL.format(sport=SPORTS[league]), timeout=30, params={
-            "apiKey": key, "regions": "eu", "markets": "h2h", "oddsFormat": "decimal"})
+            "apiKey": key, "regions": "eu", "markets": "h2h,totals", "oddsFormat": "decimal"})
         if response.status_code == 401:
             raise RuntimeError("The Odds API says the key is wrong or out of credits (401)")
         response.raise_for_status()
