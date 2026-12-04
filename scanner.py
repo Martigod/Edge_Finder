@@ -11,15 +11,6 @@ Steps:
   4. for each upcoming team that fits a rule: estimated win chance = market + the rule's historical
      extra, minus one standard error (to be careful). From that: the lowest odds that still give value.
 
-Bulgarian bookmakers (Betano, Efbet, Winbet): The Odds API does not have them, so you type their odds in:
-  1. run the scanner - it writes data/bg_odds_template.csv with this scan's picks and empty columns
-     Betano, Efbet, Winbet (one row per pick; "need" = the lowest odds that still give value)
-  2. save it as data/bg_odds.csv and type each bookmaker's odds for the picked TEAM TO WIN
-     (leave empty if you did not check). Excel is fine - keep it as CSV.
-  3. run the scanner again: the odds appear in the table, with "*" if they are high enough.
-Rows are matched by HomeTeam, AwayTeam and Team - do not change those cells.
-Add another bookmaker: add its name to BG_BOOKS below and a column with the same name in the file.
-
 Run:  python download_data.py   (refresh results first, so streaks are up to date)
       python scanner.py
 Output: table in the terminal, data/scanner_picks.csv (the picks), data/scanner_all.csv (every upcoming team)
@@ -39,9 +30,6 @@ from situations import RULES, judge, stats, team_rows
 from tracker import LOG_FILE, log_picks
 
 FIXTURES_URL = "https://www.football-data.co.uk/fixtures.csv"
-BG_FILE = DATA_DIR / "bg_odds.csv"                    # the odds YOU typed in
-TEMPLATE_FILE = DATA_DIR / "bg_odds_template.csv"     # written by every scan, ready to fill in
-BG_BOOKS = ["Betano", "Efbet", "Winbet"]              # bookmakers with a Bulgarian license you check by hand
 PICKS_FILE = DATA_DIR / "scanner_picks.csv"
 ALL_FILE = DATA_DIR / "scanner_all.csv"
 MAX_PROB = 0.97   # never believe a win chance above this
@@ -76,57 +64,16 @@ def get_fixtures():
     return fx
 
 
-def add_bg_odds(picks):
-    """Adds the odds you typed in data/bg_odds.csv (one column per bookmaker in BG_BOOKS).
-    Also writes data/bg_odds_template.csv: this scan's picks with empty bookmaker columns
-    (already filled where bg_odds.csv had a value). Copy it to bg_odds.csv and fill it in."""
-    key_cols = ["HomeTeam", "AwayTeam", "Team"]
-    picks["HomeTeam"] = np.where(picks["venue"] == "home", picks["Team"], picks["Opponent"])
-    picks["AwayTeam"] = np.where(picks["venue"] == "home", picks["Opponent"], picks["Team"])
-    for book in BG_BOOKS:
-        picks[f"odds_{book.lower()}"] = np.nan
-
-    if BG_FILE.exists():
-        # sep=None: accepts both "," and ";" (Excel with Bulgarian settings saves with ";" and 1,36)
-        typed = pd.read_csv(BG_FILE, sep=None, engine="python", encoding="utf-8-sig", dtype=str)
-        typed.columns = typed.columns.str.strip()
-        missing_cols = [c for c in key_cols if c not in typed.columns]
-        if missing_cols:
-            print(f"Note: {BG_FILE} has no column(s) {missing_cols} - ignored. Start from {TEMPLATE_FILE}.")
-        else:
-            typed = typed.drop_duplicates(subset=key_cols, keep="last").set_index(key_cols)
-            for i, r in picks.iterrows():
-                k = (r["HomeTeam"], r["AwayTeam"], r["Team"])
-                if k not in typed.index:
-                    continue
-                for book in BG_BOOKS:
-                    if book in typed.columns:
-                        value = str(typed.at[k, book]).strip().replace(",", ".")   # 1,36 -> 1.36
-                        picks.at[i, f"odds_{book.lower()}"] = pd.to_numeric(value, errors="coerce")
-
-    template = picks[["Date"] + key_cols].copy()
-    template["Date"] = template["Date"].dt.strftime("%d.%m.%Y")
-    template["need"] = picks["min_odds"].round(2)
-    for book in BG_BOOKS:
-        template[book] = picks[f"odds_{book.lower()}"]
-    template.to_csv(TEMPLATE_FILE, index=False, encoding="utf-8-sig")  # utf-8-sig: opens fine in Excel
-    return picks
-
-
 def add_best_bookmaker(picks, fx):
-    """Adds the name of the bookmaker with the best odds for the picked team (The Odds API only),
-    and the best odds among bookmakers with a Bulgarian license (odds_bg, bg_book)."""
-    picks["best_book"], picks["odds_bg"], picks["bg_book"] = "", np.nan, ""
+    """Adds the name of the bookmaker with the best odds for the picked team (The Odds API only)."""
+    picks["best_book"] = ""
     if "MaxBookH" not in fx.columns:
         return picks
     lookup = {(r.HomeTeam, r.AwayTeam): r for r in fx.itertuples()}
     for i, r in picks.iterrows():
-        key = (r["Team"], r["Opponent"]) if r["venue"] == "home" else (r["Opponent"], r["Team"])
-        if key in lookup:
-            f, side = lookup[key], "H" if r["venue"] == "home" else "A"
-            picks.at[i, "best_book"] = getattr(f, f"MaxBook{side}")
-            picks.at[i, "odds_bg"] = getattr(f, f"MaxBG{side}")
-            picks.at[i, "bg_book"] = getattr(f, f"MaxBGBook{side}")
+        if (r["HomeTeam"], r["AwayTeam"]) in lookup:
+            side = "H" if r["venue"] == "home" else "A"
+            picks.at[i, "best_book"] = getattr(lookup[(r["HomeTeam"], r["AwayTeam"])], f"MaxBook{side}")
     return picks
 
 
@@ -179,7 +126,8 @@ def main():
     upcoming.to_csv(ALL_FILE, index=False)
 
     picks = upcoming[upcoming["rule"] != ""].sort_values(["Date", "extra"], ascending=[True, False]).copy()
-    picks = add_bg_odds(picks)
+    picks["HomeTeam"] = np.where(picks["venue"] == "home", picks["Team"], picks["Opponent"])
+    picks["AwayTeam"] = np.where(picks["venue"] == "home", picks["Opponent"], picks["Team"])
     picks = add_best_bookmaker(picks, fx)
     if picks.empty:
         print("\nNo upcoming match fits a rule right now.")
@@ -194,27 +142,21 @@ def main():
     print(f"\nPICKS - bet on the team to WIN only if the odds are at least 'need' "
           f"(gives >= {MIN_EDGE:.0%} edge by our estimate)")
     show_b365 = picks["odds_b365"].notna().any()   # The Odds API has no bet365 for our region
-    show_api_bg = picks["odds_bg"].notna().any()   # a BG-licensed bookmaker inside The Odds API data
     print(f"  {'date':5s} {'lg':4s} {'team':16s} {'opponent':16s} {'venue':5s} {'market':>6s} {'ours':>5s}"
-          f" {'need':>5s}" + (f" {'b365':>5s}" if show_b365 else "")
-          + f" {'best':>5s}" + (f" {'BG lic':>6s}" if show_api_bg else "")
-          + "".join(f" {b:>6s}" for b in BG_BOOKS) + f"  {'rule':24s} best odds at")
+          f" {'need':>5s}" + (f" {'b365':>5s}" if show_b365 else "") + f" {'best':>5s}  {'rule':24s} best odds at")
     for r in picks.itertuples():
         def mark(odds):  # "*" = these odds are good enough
             return "  -  " if np.isnan(odds) else f"{odds:4.2f}" + ("*" if odds >= r.min_odds else " ")
         rule = r.rule.split(" (")[0]   # shorter: drop the explanation in brackets
         print(f"  {r.Date:%d.%m} {r.League:4s} {r.Team:16s} {r.Opponent:16s} {r.venue:5s} {r.mkt:6.0%}"
               f" {r.p_est:5.0%} {r.min_odds:5.2f}" + (f" {mark(r.odds_b365)}" if show_b365 else "")
-              + f" {mark(r.odds_max)}" + (f" {mark(r.odds_bg):>6s}" if show_api_bg else "")
-              + "".join(f" {mark(getattr(r, 'odds_' + b.lower())):>6s}" for b in BG_BOOKS)
-              + f"  {rule:24s} {r.best_book}" + (f"  (BG: {r.bg_book})" if show_api_bg and r.bg_book else ""))
+              + f" {mark(r.odds_max)}  {rule:24s} {r.best_book}")
     print("\n* = odds high enough.  market = average odds without margin, ours = market + the rule's careful extra.\n"
           "best = highest odds at a normal bookmaker (exchanges like Betfair are left out: their prices are before commission).\n"
-          "BG lic = highest odds at a bookmaker with a Bulgarian license (list BG_LICENSED in odds_api.py).\n"
-          f"{', '.join(BG_BOOKS)} = the odds you typed in {BG_FILE} (fill-in file: {TEMPLATE_FILE}).\n"
+          "Check your own bookmaker: if it offers at least 'need', the bet has value by our estimate.\n"
           "Odds change: always check the live price before deciding.")
-    cols = ["Date", "League", "Team", "Opponent", "venue", "mkt", "p_est", "min_odds",
-            "odds_b365", "odds_max", "best_book", "odds_bg", "bg_book"] + [f"odds_{b.lower()}" for b in BG_BOOKS] + ["win_streak", "form5_ppg", "shot_bal", "rule"]
+    cols = ["Date", "League", "HomeTeam", "AwayTeam", "Team", "Opponent", "venue", "mkt", "p_est", "min_odds",
+            "odds_b365", "odds_avg", "odds_max", "best_book", "win_streak", "form5_ppg", "shot_bal", "rule"]
     picks[cols].to_csv(PICKS_FILE, index=False)
     n_new, n_seen = log_picks(picks)
     print(f"History: {n_new} new pick(s) logged, {n_seen} updated in {LOG_FILE} (results: python tracker.py)")
