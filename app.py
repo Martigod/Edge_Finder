@@ -65,23 +65,74 @@ st.markdown(f"""
 :root {{--bg:#0b0f19; --panel:#121827; --panel2:#182033; --line:#232c42; --text:#e6e9f0; --muted:#8b93a7;
         --blue:{BLUE}; --good:{GOOD}; --warn:{WARN}; --bad:{BAD};}}
 html, body, .stApp, .stMarkdown, .stMarkdown *, button p, input, label {{font-family:'Inter', system-ui, sans-serif;}}
-.block-container {{padding-top:1.6rem; max-width:1180px;}}
+.block-container {{padding-top:1.4rem; max-width:1180px;}}
 header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatusWidget"],
 [data-testid="stDecoration"], #MainMenu {{display:none !important;}}
 .num {{font-variant-numeric:tabular-nums;}}
 
-/* brand bar */
-.brand {{display:flex; align-items:center; gap:12px;}}
-.logo {{width:38px; height:38px; border-radius:10px; background:linear-gradient(135deg,#3b82f6,#1d4ed8);
-        display:flex; align-items:center; justify-content:center; font-weight:700; color:#fff; font-size:1.05rem;}}
-.brand h1 {{font-size:1.35rem; font-weight:700; margin:0; padding:0; letter-spacing:-.01em;}}
-.brand p {{margin:0; color:var(--muted); font-size:.85rem;}}
+/* page background: a soft blue / violet glow at the top */
+[data-testid="stAppViewContainer"] {{background:transparent;}}
+.stApp {{background:radial-gradient(1100px 420px at 15% -8%, rgba(59,130,246,.16), transparent 60%),
+                    radial-gradient(900px 380px at 95% -10%, rgba(139,92,246,.14), transparent 60%), var(--bg) !important;}}
+
+/* hero header: one glass panel with the brand, live info chips and the refresh button */
+.st-key-hero {{background:linear-gradient(135deg, rgba(24,32,51,.92), rgba(18,24,39,.92));
+               border:1px solid rgba(99,130,255,.22); border-radius:20px; padding:22px 26px 18px;
+               box-shadow:0 20px 50px -24px rgba(59,130,246,.45), inset 0 1px 0 rgba(255,255,255,.05);
+               position:relative; overflow:hidden;}}
+.st-key-hero::before {{content:""; position:absolute; inset:0 0 auto 0; height:2px;
+                       background:linear-gradient(90deg,#3b82f6,#8b5cf6,#22c55e);}}
+.brand {{display:flex; align-items:center; gap:16px;}}
+.mark {{width:54px; height:54px; border-radius:16px; flex:none; display:flex; align-items:center; justify-content:center;
+        background:linear-gradient(135deg,#3b82f6 0%,#8b5cf6 100%); box-shadow:0 10px 28px -8px rgba(99,102,241,.7);}}
+.brand h1 {{font-size:1.9rem; font-weight:800; margin:0; padding:0; letter-spacing:-.03em; line-height:1.1;
+            background:linear-gradient(90deg,#ffffff 0%,#c7d2fe 60%,#a5b4fc 100%);
+            -webkit-background-clip:text; background-clip:text; color:transparent;}}
+.brand h1 span {{background:linear-gradient(90deg,#60a5fa,#a78bfa); -webkit-background-clip:text;
+                 background-clip:text; color:transparent;}}
+.brand p {{margin:4px 0 0; color:var(--muted); font-size:.86rem;}}
+.chips {{display:flex; flex-wrap:wrap; gap:8px; margin-top:16px;}}
+.chip {{display:inline-flex; align-items:center; gap:8px; padding:6px 12px; border-radius:999px; font-size:.78rem;
+        font-weight:500; color:#c3c9d6; background:rgba(255,255,255,.04); border:1px solid var(--line);}}
+.chip b {{color:var(--text); font-weight:600;}}
+.live {{width:8px; height:8px; border-radius:50%; background:var(--good); box-shadow:0 0 0 0 rgba(34,197,94,.6);
+        animation:pulse 2s infinite;}}
+@keyframes pulse {{0% {{box-shadow:0 0 0 0 rgba(34,197,94,.55);}} 70% {{box-shadow:0 0 0 8px rgba(34,197,94,0);}}
+                   100% {{box-shadow:0 0 0 0 rgba(34,197,94,0);}}}}
+.meter {{width:54px; height:5px; border-radius:3px; background:var(--line); overflow:hidden;}}
+.meter > div {{height:5px; border-radius:3px;}}
+
+/* the refresh button */
+.st-key-refresh button {{background:linear-gradient(135deg,#3b82f6,#8b5cf6) !important; border:none !important;
+                         min-height:50px; border-radius:14px !important; font-weight:600; letter-spacing:.01em;
+                         box-shadow:0 12px 28px -10px rgba(99,102,241,.8); transition:transform .15s, box-shadow .15s;}}
+.st-key-refresh button:hover {{transform:translateY(-1px); box-shadow:0 16px 34px -10px rgba(99,102,241,.95);}}
+.st-key-refresh button p {{font-size:.95rem; color:#fff !important;}}
+.refresh-note {{color:var(--muted); font-size:.74rem; text-align:center; margin-top:6px;}}
+
+/* tabs as a pill switcher */
+[data-testid="stTabs"] [role="tablist"] {{gap:4px; background:var(--panel); border:1px solid var(--line) !important;
+                                          border-radius:12px; padding:4px; width:fit-content; margin:10px 0 6px;
+                                          box-shadow:none !important;}}
+[data-testid="stTab"] {{padding:8px 20px !important; border-radius:9px; transition:background .15s;}}
+[data-testid="stTab"] p {{font-weight:600; font-size:.88rem; color:var(--muted);}}
+[data-testid="stTab"]:hover p {{color:var(--text);}}
+[data-testid="stTab"][aria-selected="true"] {{background:linear-gradient(135deg,#3b82f6,#6366f1);
+                                             box-shadow:0 6px 18px -8px rgba(99,102,241,.9);}}
+[data-testid="stTab"][aria-selected="true"] p {{color:#fff;}}
+[data-testid="stTabs"] .react-aria-SelectionIndicator {{display:none;}}
 
 /* KPI tiles */
 .kpis {{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:8px 0 14px;}}
-.kpi {{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px;}}
+.kpi {{background:linear-gradient(180deg, rgba(255,255,255,.03), transparent), var(--panel);
+        border:1px solid var(--line); border-radius:14px; padding:16px 18px; position:relative; overflow:hidden;}}
+.kpi::before {{content:""; position:absolute; left:0; top:0; right:0; height:3px; background:var(--accent, var(--blue));}}
+.kpi::after {{content:""; position:absolute; right:-30px; top:-30px; width:110px; height:110px; border-radius:50%;
+              background:var(--accent, var(--blue)); opacity:.07;}}
+.kpi:nth-child(1) {{--accent:var(--good);}} .kpi:nth-child(2) {{--accent:var(--warn);}}
+.kpi:nth-child(3) {{--accent:#f97316;}} .kpi:nth-child(4) {{--accent:#8b5cf6;}}
 .kpi .l {{color:var(--muted); font-size:.78rem; font-weight:500; text-transform:uppercase; letter-spacing:.04em;}}
-.kpi .n {{font-size:1.7rem; font-weight:700; margin-top:2px;}}
+.kpi .n {{font-size:2rem; font-weight:800; margin-top:4px; letter-spacing:-.02em;}}
 .kpi .s {{color:var(--muted); font-size:.78rem;}}
 
 /* match card */
@@ -752,13 +803,65 @@ def kpis_html(items):
 
 
 # ---------------------------------------------------------------- header + the one button
-left, right = st.columns([3, 2], vertical_alignment="center")
+MARK_SVG = ("<svg width='30' height='30' viewBox='0 0 24 24' fill='none' stroke='#fff' stroke-width='2.2' "
+            "stroke-linecap='round' stroke-linejoin='round'><polyline points='3 17 9 11 13 15 21 7'/>"
+            "<polyline points='15 7 21 7 21 13'/></svg>")   # a rising line: "finding the edge"
+
+
+def ago(path):
+    """How long ago a file was written: "преди 5 мин", "преди 3 ч", "вчера"... or "никога"."""
+    if not path.exists():
+        return "никога"
+    minutes = (datetime.now() - datetime.fromtimestamp(path.stat().st_mtime)).total_seconds() / 60
+    if minutes < 1:
+        return "току-що"
+    if minutes < 60:
+        return f"преди {minutes:.0f} мин"
+    if minutes < 24 * 60:
+        return f"преди {minutes / 60:.0f} ч"
+    return file_time(path)
+
+
+def next_match_text():
+    """The next upcoming match from the last scan: "днес 21:30", "утре 16:00" or "събота 16:30"."""
+    if not scanner.PICKS_FILE.exists():
+        return None
+    p = pd.read_csv(scanner.PICKS_FILE, parse_dates=["Date"])
+    p = p[p["Date"] >= pd.Timestamp.today().normalize()].sort_values(["Date", "Time"])
+    if p.empty:
+        return None
+    d, t = p.iloc[0]["Date"], p.iloc[0]["Time"] if isinstance(p.iloc[0]["Time"], str) else ""
+    days = (d.normalize() - pd.Timestamp.today().normalize()).days
+    day = "днес" if days == 0 else "утре" if days == 1 else WEEKDAYS[d.weekday()]
+    return f"{day} {t}".strip()
+
+
+def hero_chips(credits):
+    """Live info under the title: last scan, next match, credits left (with a small meter)."""
+    chips = [f'<span class="chip"><span class="live"></span>Обновено <b>{ago(scanner.PICKS_FILE)}</b></span>']
+    nxt = next_match_text()
+    if nxt:
+        chips.append(f'<span class="chip">⚽ Следващ мач <b>{nxt}</b></span>')
+    if get_key():
+        left = int(credits) if str(credits).isdigit() else None
+        if left is not None:
+            colour = GOOD if left >= 200 else WARN if left >= 80 else BAD
+            chips.append(f'<span class="chip">⚡ <b>{left}</b> кредита<span class="meter"><div style="width:'
+                         f'{min(left / 500, 1) * 100:.0f}%; background:{colour}"></div></span></span>')
+    else:
+        chips.append('<span class="chip">Източник <b>football-data</b></span>')
+    return f'<div class="chips">{"".join(chips)}</div>'
+
+
+credits = CREDITS_FILE.read_text(encoding="utf-8").strip() if CREDITS_FILE.exists() else "?"
+with st.container(key="hero"):
+    left, right = st.columns([3, 1.1], vertical_alignment="center")
 with left:
-    show_html("""<div class="brand"><div class="logo">EF</div><div><h1>Edge Finder</h1>
-<p>Фаворити, които печелят по-често, отколкото казват коефициентите · само препоръки, никога не залага сам</p></div></div>""")
+    show_html(f"""<div class="brand"><div class="mark">{MARK_SVG}</div><div><h1>Edge <span>Finder</span></h1>
+<p>Фаворити, които печелят по-често, отколкото казват коефициентите · само препоръки, никога не залага сам</p></div></div>
+{hero_chips(credits)}""")
 with right:
-    credits = CREDITS_FILE.read_text(encoding="utf-8").strip() if CREDITS_FILE.exists() else "?"
-    if st.button("⟳  Обнови данните", type="primary", width="stretch",
+    if st.button("⟳  Обнови данните", type="primary", width="stretch", key="refresh",
                  help="Нови резултати → сканиране на предстоящите мачове → история. Използва 10 кредита + 3 на препоръчан мач (BTTS, корнери, картони)."):
         with st.status("Обновявам…", expanded=True) as box:
             st.write("Свалям резултатите…")
@@ -770,8 +873,7 @@ with right:
             box.update(label="Готово", state="complete", expanded=False)
         st.session_state["log"] = log
         st.cache_data.clear()
-    source = f"The Odds API · {credits} кредита" if get_key() else "football-data (няма ключ за The Odds API)"
-    st.caption(f"Последно: {file_time(scanner.PICKS_FILE)} · {source}")
+    show_html('<div class="refresh-note">≈ 10 кредита + 3 на мач от списъка</div>')
 
 tab_matches, tab_history, tab_how = st.tabs(["Мачове", "История", "Как работи"])
 
