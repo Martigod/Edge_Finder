@@ -452,10 +452,23 @@ def teams_html(e, r):
             f'шансовете по Поасон. Проценти при отборите = в колко от мачовете им се е случило.</div></details>')
 
 
-def verdict(best, need):
-    if pd.notna(best) and best >= need:
+def best_bet(rows):
+    """The market with the highest edge (any market that has odds and our estimate)."""
+    with_edge = [x for x in rows if pd.notna(x["edge"])]
+    if not with_edge:
+        return None
+    best = dict(max(with_edge, key=lambda x: x["edge"]))
+    # lowest odds that still give MIN_EDGE: ours x odds - 1 >= MIN_EDGE
+    best.setdefault("need", (1 + MIN_EDGE) / best["ours"])
+    return best
+
+
+def verdict(best):
+    """Card colour from the best bet's edge."""
+    edge = best["edge"] if best else np.nan
+    if pd.notna(edge) and edge >= MIN_EDGE:
         return "good", "Има стойност"
-    if pd.notna(best) and best >= need - NEAR:
+    if pd.notna(edge) and edge >= 0:
         return "warn", "Близо до стойност"
     return "none", "Няма стойност"
 
@@ -476,9 +489,10 @@ def why_text(r):
 
 
 def best_html(x):
-    """The panel with the best bet: the tested market with the highest edge."""
+    """The panel with the best bet: the market with the highest edge, with its label (доказано / груба оценка...)."""
     edge = x["edge"]
     edge_txt = f'<div class="v {edge_class(edge)}">{edge:+.1%}</div>' if pd.notna(edge) else '<div class="v">—</div>'
+    tag, tip = STATUS[x["status"]]
     bars = "".join(f'<div class="r"><span>{lbl}</span><div class="t"><div style="width:{p * 100:.0f}%;'
                    f'background:{c}"></div></div><span class="p">{p:.0%}</span></div>'
                    for lbl, p, c in (("Пазарът", x["mkt"], GREY), ("Наша оценка", x["ours"], BLUE)))
@@ -486,7 +500,7 @@ def best_html(x):
     return f"""
 <div class="best">
   <div class="lbl">Най-добър залог</div>
-  <div class="bet">{html.escape(x['name'])}</div>
+  <div class="bet">{html.escape(x['name'])} <span title="{html.escape(x.get('test', tip))}">{tag}</span></div>
   <div class="grid">
     <div><div class="k">Edge</div>{edge_txt}</div>
     <div><div class="k">Коеф. сега</div><div class="v num">{num(x['odds'], '.2f')}</div></div>
@@ -497,18 +511,21 @@ def best_html(x):
 </div>"""
 
 
-def card(r, m, fixtures, extras):
-    kind, label = verdict(r["odds_max"], r["min_odds"])
+def match_markets(r, m, fixtures, extras):
+    """All markets of a match + the best one by edge."""
+    e = expectations(m, r)
+    rows = market_rows(r, fixtures.get((r["HomeTeam"], r["AwayTeam"])), e, extras.get((r["HomeTeam"], r["AwayTeam"])))
+    return e, rows, best_bet(rows)
+
+
+def card(r, m, e, rows, best):
+    kind, label = verdict(best)
     flag, league = LEAGUES.get(r["League"], ("", r["League"]))
     time = r["Time"] if isinstance(r.get("Time"), str) and r["Time"] else "—"
     home, away = r["HomeTeam"], r["AwayTeam"]
-    e = expectations(m, r)
-    rows = market_rows(r, fixtures.get((home, away)), e, extras.get((home, away)))
-    tested = [x for x in rows if x["status"] == "tested" and "need" in x]   # only bets with a proven edge
-    best = max(tested, key=lambda x: x["edge"] if pd.notna(x["edge"]) else -9)
 
     def team(t):
-        cls = "nm pick" if t == r["Team"] else "nm"
+        cls = "nm pick" if best and best["name"] == f"Победа {bg(t)}" else "nm"
         return (f'<div class="team"><div class="{cls}">{html.escape(bg(t))}</div>'
                 f'{form_html(last_games(m, t, r["Date"]))}</div>')
 
@@ -517,7 +534,7 @@ def card(r, m, fixtures, extras):
   <div class="mc-head"><span>{flag} {league}</span><span class="pill {kind}">{label}</span></div>
   <div class="mc-body">
     <div class="fixture">{team(home)}<div class="ko"><b>{time}</b>{bg_date(r['Date'], weekday=True)}</div>{team(away)}</div>
-    {best_html(best)}
+    {best_html(best) if best else '<div class="best"><div class="lbl">Няма коефициенти</div></div>'}
   </div>
   <div class="why">{why_text(r)}</div>
   {markets_html(rows)}
@@ -565,11 +582,16 @@ with tab_matches:
         if picks.empty:
             st.info("Мачовете от последното сканиране вече са изиграни. Натисни **Обнови данните**.")
         else:
-            picks["kind"] = [verdict(b, n)[0] for b, n in zip(picks["odds_max"], picks["min_odds"])]
+            m = load_matches(MATCHES_FILE.stat().st_mtime)
+            fixtures, extras = load_fixtures(), load_extras()
+            # every match: all markets and the best bet by edge (from ANY market)
+            info = {i: match_markets(r, m, fixtures, extras) for i, r in picks.iterrows()}
+            picks["kind"] = [verdict(info[i][2])[0] for i in picks.index]
+            picks["best_edge"] = [info[i][2]["edge"] if info[i][2] else -9 for i in picks.index]
             n_good, n_warn = int((picks["kind"] == "good").sum()), int((picks["kind"] == "warn").sum())
-            show_html(kpis_html([("Със стойност", n_good, f"edge поне {MIN_EDGE:.0%} при най-добрия коефициент"),
-                                 ("Близо до стойност", n_warn, f"до {NEAR:.2f} под нужния коефициент"),
-                                 ("Мачове в списъка", len(picks), "отговарят на проверено правило")]))
+            show_html(kpis_html([("Със стойност", n_good, f"най-добрият залог има edge поне {MIN_EDGE:.0%}"),
+                                 ("Близо до стойност", n_warn, f"най-добрият залог има edge между 0 и {MIN_EDGE:.0%}"),
+                                 ("Мачове в списъка", len(picks), "силни фаворити по проверените правила")]))
 
             f1, f2 = st.columns([2, 3])
             show = f1.segmented_control("Покажи", ["Със стойност", "И близо", "Всички"], default="И близо")
@@ -578,14 +600,12 @@ with tab_matches:
             keep = {"Със стойност": ["good"], "И близо": ["good", "warn"]}.get(show, ["good", "warn", "none"])
             view = picks[picks["kind"].isin(keep) & picks["League"].isin(leagues or [])]
             order = {"good": 0, "warn": 1, "none": 2}
-            view = view.assign(o=view["kind"].map(order)).sort_values(["o", "Date"])
+            view = view.assign(o=view["kind"].map(order)).sort_values(["o", "best_edge"], ascending=[True, False])
 
             if view.empty:
                 st.info("Няма мачове за този избор. Пробвай „Всички“.")
-            m = load_matches(MATCHES_FILE.stat().st_mtime)
-            fixtures, extras = load_fixtures(), load_extras()
-            for _, r in view.iterrows():
-                card(r, m, fixtures, extras)
+            for i, r in view.iterrows():
+                card(r, m, *info[i])
             st.caption("Провери коефициента у своя букмейкър: ако е поне колкото „Нужен поне“, "
                        "залогът има стойност по нашата оценка. Коефициентите се менят до мача.")
 
