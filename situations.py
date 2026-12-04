@@ -33,7 +33,10 @@ MIN_Z = 2.0             # win rate above the market's estimate by at least 2 sta
 # ---------------------------------------------------------------- the rules
 # Each rule: name -> function that gets the table of team-matches and returns True/False per row.
 # Columns available: mkt (market win probability), venue, win_streak, unbeaten, opp_lose_streak,
-#   form5_ppg, shot_bal (shots for minus against, per game), rest_days, opp_rest_days
+#   form5_ppg, shot_bal (shots for minus against, per game), rest_days, opp_rest_days,
+#   xg_bal (xG for minus against, per game), xg_luck (goals minus xG per game: > 0 = lucky)
+# The two xG rules were written on 2026-12-01, BEFORE any xG history existed: they can only be judged
+# once Understat data for old seasons is downloaded (python xg.py). Until then they have 0 matches.
 FAV = lambda t: t["mkt"] >= 0.65          # strong favourite: market gives 65% or more
 RULES = {
     "fav65 (any strong favourite)":          lambda t: FAV(t),
@@ -51,6 +54,8 @@ RULES = {
     "fav55-65 + win streak 4+":              lambda t: t["mkt"].between(0.55, 0.65) & (t["win_streak"] >= 4),
     "any team + win streak 4+":              lambda t: t["win_streak"] >= 4,
     "underdog (<40%) + win streak 3+":       lambda t: (t["mkt"] < 0.40) & (t["win_streak"] >= 3),
+    "fav65 + xG dominance 0.8+":             lambda t: FAV(t) & (t["xg_bal"] >= 0.8),
+    "fav65 + win streak 3+ not lucky (xG)":  lambda t: FAV(t) & (t["win_streak"] >= 3) & (t["xg_luck"] <= 0.2),
 }
 
 
@@ -91,6 +96,8 @@ def team_rows(df):
                 "form5_ppg": getattr(r, f"{p}_form5_ppg"),
                 "shot_bal": getattr(r, f"{p}_shots_for") - getattr(r, f"{p}_shots_against"),
                 "rest_days": getattr(r, f"{p}_rest_days"),
+                "xg_bal": getattr(r, f"{p}_xg_for") - getattr(r, f"{p}_xg_against"),
+                "xg_luck": getattr(r, f"{p}_xg_luck"),
                 "opp_rest_days": getattr(r, f"{o}_rest_days"),
                 "won": (result == k) if played else np.nan,
             })
