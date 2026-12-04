@@ -107,7 +107,8 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 /* best bet panel */
 .best {{border-left:1px solid var(--line); padding:14px 18px; background:var(--panel2);}}
 .best .lbl {{color:var(--muted); font-size:.72rem; font-weight:600; text-transform:uppercase; letter-spacing:.05em;}}
-.best .bet {{font-size:1.05rem; font-weight:600; margin:4px 0 10px;}}
+.best .bet {{font-size:1.05rem; font-weight:600; margin:4px 0 10px; display:flex; align-items:center; gap:8px;
+            flex-wrap:wrap;}}
 .best .grid {{display:grid; grid-template-columns:repeat(3,1fr); gap:8px;}}
 .best .k {{color:var(--muted); font-size:.72rem;}}
 .best .v {{font-size:1.2rem; font-weight:700;}}
@@ -134,6 +135,8 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
         border-top:1px solid var(--line); background:linear-gradient(90deg,rgba(251,179,21,.16),rgba(251,179,21,.03));
         border-left:3px solid var(--warn);}}
 .big .bl {{font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#fcd34d;}}
+.best .mn {{display:inline-flex; align-items:center; gap:6px;}}
+.best .ml {{width:24px; height:24px; object-fit:contain; background:#fff; border-radius:50%; padding:2px;}}
 .big .mn {{display:inline-flex; align-items:center; gap:6px; color:var(--text);}}
 .big .ml {{width:22px; height:22px; object-fit:contain; background:#fff; border-radius:50%; padding:2px;}}
 .big .be {{font-weight:700; color:#fcd34d; font-size:1rem;}}
@@ -588,11 +591,12 @@ def why_text(r):
             f"затова нашата оценка е с {extra * 100:.0f} т. по-висока.")
 
 
-def best_html(x):
+def best_html(x, home, away):
     """The panel with the best bet: the market with the highest edge, with its label (доказано / груба оценка...)."""
     edge = x["edge"]
     edge_txt = f'<div class="v {edge_class(edge)}">{edge:+.1%}</div>' if pd.notna(edge) else '<div class="v">—</div>'
     tag, tip = STATUS[x["status"]]
+    logos = "".join(team_logo(t).replace('class="tl"', 'class="ml"') for t in x.get("logos") or [home, away])
     bars = "".join(f'<div class="r"><span>{lbl}</span><div class="t"><div style="width:{p * 100:.0f}%;'
                    f'background:{c}"></div></div><span class="p">{p:.0%}</span></div>'
                    for lbl, p, c in (("Пазарът", x["mkt"], GREY), ("Наша оценка", x["ours"], BLUE)))
@@ -600,7 +604,7 @@ def best_html(x):
     return f"""
 <div class="best">
   <div class="lbl">Най-добър залог · най-вероятен с положителен edge</div>
-  <div class="bet">{html.escape(x['name'])} <span title="{html.escape(x.get('test', tip))}">{tag}</span></div>
+  <div class="bet"><span class="mn">{logos}{html.escape(x['name'])}</span> <span title="{html.escape(x.get('test', tip))}">{tag}</span></div>
   <div class="grid">
     <div><div class="k">Edge</div>{edge_txt}</div>
     <div><div class="k">Коеф. сега</div><div class="v num">{num(x['odds'], '.2f')}</div></div>
@@ -637,7 +641,7 @@ def card(r, m, e, rows, best):
   <div class="mc-head">{league_html(r["League"])}<span class="pill {kind}">{label}</span></div>
   <div class="mc-body">
     <div class="fixture">{team(home)}<div class="ko"><b>{time}</b>{bg_date(r['Date'], weekday=True)}</div>{team(away)}</div>
-    {best_html(best) if best else '<div class="best"><div class="lbl">Няма коефициенти</div></div>'}
+    {best_html(best, home, away) if best else '<div class="best"><div class="lbl">Няма коефициенти</div></div>'}
   </div>
   {big_html(big, home, away) if big else ""}
   <div class="why">{why_text(r)}</div>
