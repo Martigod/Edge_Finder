@@ -86,7 +86,8 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 1. UI: professional dark redesign (2026-12-04, theme in .streamlit/config.toml): each card shows the BEST BET by edge
    + fold-out 'Всички пазари' (odds, market chance, our estimate, edge, status). Edge ONLY for tested markets
    (user chose the honest variant): O/U = 'непроверено', BTTS/corners/cards/shots/fouls = expected numbers, no odds.
-   2026-12-04 user decision: 'Най-добър залог' = highest edge from ANY market (incl. untested BTTS/corners/cards),
+   2026-12-04 user decision: 'Най-добър залог' = MOST LIKELY market (highest 'ours') with edge > 0, any market;
+   separate strip '🔥 Най-голям edge' for a market with edge >= BIG_EDGE (10%). Earlier: highest edge (abandoned),
    label shown next to it. Result: ~18/21 cards 'value' with +10..+40% untested edges (Poisson vs Pinnacle). Warned user.
    Tested headless only.
 2. Collect real picks with tracker.py; judge by CLV after ~50 picks.
