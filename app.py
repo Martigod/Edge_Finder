@@ -163,6 +163,7 @@ details.fold summary .c {{color:var(--muted); font-weight:500; margin-left:auto;
 .tbl td {{text-align:right; padding:9px 12px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums;}}
 .tbl th:first-child, .tbl td:first-child {{text-align:left; padding-left:18px;}}
 .tbl .mn {{display:inline-flex; align-items:center; gap:6px;}}
+.tbl th .mn {{text-transform:none; letter-spacing:0; color:var(--text); font-weight:600; font-size:.8rem;}}
 .tbl .ml {{width:20px; height:20px; object-fit:contain; background:#fff; border-radius:50%; padding:2px;}}
 .tbl tr:last-child td {{border-bottom:none;}}
 .tbl tr.top td {{background:rgba(59,130,246,.08);}}
@@ -519,8 +520,9 @@ def teams_html(e, r):
              f"{e['corners']:.1f}"),
             ("Картони (жълти + червени)", f"{h['cards']:.1f}", f"{a['cards']:.1f}", f"{e['cards']:.1f}"),
             ("Направени фалове", f"{h['fouls']:.1f}", f"{a['fouls']:.1f}", f"{e['fouls']:.0f}")]
-    head = (f"<tr><th>Средно на мач</th><th>{html.escape(bg(r['HomeTeam']))}</th>"
-            f"<th>{html.escape(bg(r['AwayTeam']))}</th><th>В този мач</th></tr>")
+    th = lambda t: (f'<th><span class="mn">{team_logo(t).replace('class="tl"', 'class="ml"')}'
+                    f'{html.escape(bg(t))}</span></th>')
+    head = (f"<tr><th>Средно на мач</th>{th(r['HomeTeam'])}{th(r['AwayTeam'])}<th>В този мач</th></tr>")
     body = "".join(f"<tr><td>{k}</td><td>{x}</td><td>{y}</td><td><b>{z}</b></td></tr>" for k, x, y, z in rows)
     return (f'<details class="fold"><summary>Статистика<span class="c">последни {STAT_GAMES} мача на двата отбора'
             f'</span></summary><table class="tbl">{head}{body}</table>'
