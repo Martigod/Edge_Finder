@@ -35,6 +35,7 @@ import scanner
 import situations
 from situations import RULE_NAMES_BG
 import tracker
+from team_logos import logo_path
 from config import DATA_DIR, MATCHES_FILE, MIN_EDGE
 from odds_api import CREDITS_FILE, get_key
 from team_names_bg import bg
@@ -95,6 +96,8 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 .mc-body {{display:grid; grid-template-columns:1.25fr 1fr; gap:0;}}
 .fixture {{padding:16px 18px; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px;}}
 .team {{text-align:center;}}
+.team .tl {{width:52px; height:52px; object-fit:contain; background:#fff; border-radius:50%; padding:7px;
+            margin-bottom:8px; box-shadow:0 0 0 1px var(--line);}}
 .team .nm {{font-weight:600; font-size:1.05rem; margin-bottom:8px;}}
 .team .nm.pick {{color:#93c5fd;}}
 .ko {{text-align:center; color:var(--muted); font-size:.78rem;}}
@@ -257,6 +260,15 @@ def league_logo(code):
             return ""
     data = base64.b64encode(path.read_bytes()).decode()
     return f'<img class="lg" src="data:image/png;base64,{data}" alt="">'
+
+
+@st.cache_data
+def team_logo(team):
+    """Club logo as an embedded <img>, or "" if not downloaded yet (python team_logos.py)."""
+    path = logo_path(team)
+    if not path.exists():
+        return ""
+    return f'<img class="tl" src="data:image/png;base64,{base64.b64encode(path.read_bytes()).decode()}" alt="">'
 
 
 def league_html(code):
@@ -587,7 +599,7 @@ def card(r, m, e, rows, best):
 
     def team(t):
         cls = "nm pick" if best and best["name"] == f"Победа {bg(t)}" else "nm"
-        return (f'<div class="team"><div class="{cls}">{html.escape(bg(t))}</div>'
+        return (f'<div class="team">{team_logo(t)}<div class="{cls}">{html.escape(bg(t))}</div>'
                 f'{form_html(last_games(m, t, r["Date"]))}</div>')
 
     big = biggest_edge(rows, best)

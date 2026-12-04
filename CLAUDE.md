@@ -42,6 +42,8 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - calibration.py    tested chance for home/draw/away/over/under 2.5: logistic curve market chance -> real chance,
                     walk-forward by season (2324-2627), bets where edge >= 3% at Max odds -> data/calibration.json (app)
 - totals.py         over/under 2.5 rules (written 2026-12-01 before results), same train/test as situations.py
+- team_logos.py     club logos (API-Football ids from injury files + name search, 10 req/min) -> data/logos/teams/
+                    (run again when a new club appears); league logos -> data/logos/ (app.py downloads them)
 - team_names_bg.py  Bulgarian club names, display only (app.py); data/APIs keep football-data names
 - injuries.py       API-Football (free: seasons 2022-2024 only, key in api_football_key.txt): injuries vs market;
                     player stats download for starters (resumable, page<=3, 100 req/day)
