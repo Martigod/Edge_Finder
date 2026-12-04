@@ -26,13 +26,14 @@ import requests
 
 from config import CURRENT_SEASON, DATA_DIR, LEAGUES, MATCHES_FILE, MIN_EDGE
 from features import add_market_features, build_features
-from odds_api import fetch_fixtures as fetch_odds_api, get_key
+from odds_api import fetch_extras, fetch_fixtures as fetch_odds_api, get_key
 from situations import RULES, judge, stats, team_rows
 from tracker import LOG_FILE, log_picks
 
 FIXTURES_URL = "https://www.football-data.co.uk/fixtures.csv"
 PICKS_FILE = DATA_DIR / "scanner_picks.csv"
 ALL_FILE = DATA_DIR / "scanner_all.csv"
+EXTRAS_FILE = DATA_DIR / "scanner_extras.csv"   # BTTS / corners / cards odds for the picked matches (for app.py)
 FIXTURES_FILE = DATA_DIR / "scanner_fixtures.csv"   # upcoming matches with all odds (1X2, over/under 2.5) for app.py
 MAX_PROB = 0.97   # never believe a win chance above this
 
@@ -163,6 +164,13 @@ def main():
     cols = ["Date", "Time", "League", "HomeTeam", "AwayTeam", "Team", "Opponent", "venue", "mkt", "p_est", "min_odds",
             "odds_b365", "odds_avg", "odds_max", "best_book", "win_streak", "form5_ppg", "shot_bal", "rule"]
     picks[cols].to_csv(PICKS_FILE, index=False)
+    # BTTS / corners / cards odds: only for the picked matches (3 credits per match), only with The Odds API
+    if "event_id" in fx:
+        chosen = fx.merge(picks[["HomeTeam", "AwayTeam"]].drop_duplicates(), on=["HomeTeam", "AwayTeam"])
+        try:
+            fetch_extras(chosen).to_csv(EXTRAS_FILE, index=False)
+        except Exception as error:   # extra markets are a bonus: never stop the scan because of them
+            print(f"Extra markets failed: {error}")
     n_new, n_seen = log_picks(picks)
     print(f"History: {n_new} new pick(s) logged, {n_seen} updated in {LOG_FILE} (results: python tracker.py)")
     print(f"Saved {PICKS_FILE} and {ALL_FILE}")

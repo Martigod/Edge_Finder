@@ -29,7 +29,8 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - situations.py     pre-written "situation" rules (team to win), chosen on 2223-2526, checked on 2627
 - odds_api.py       The Odds API v4 (regions=eu, markets=h2h,totals -> 1X2 + over/under 2.5, 10 credits/scan of 500/month), key in odds_api_key.txt.
                     Avg/Max over bookmakers; Max excludes exchanges and country-only books (EXCLUDED_COUNTRIES SE/IT/NL);
-                    TEAM_NAMES + automatic matching; unknown names are printed
+                    TEAM_NAMES + automatic matching; unknown names are printed. fetch_extras(): per-event BTTS,
+                    alternate_totals_corners/cards (3 credits per picked match; main line = over/under closest) -> data/scanner_extras.csv
 - scanner.py        upcoming matches (The Odds API, else football-data fixtures.csv) -> picks fitting passing rules,
                     need = 1/(ours - MIN_EDGE), best odds + bookmaker; logs picks via tracker.py;
                     saves data/scanner_fixtures.csv (all odds per upcoming match) for the app
@@ -70,6 +71,8 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - calibration.py (2026-12-04): NO market passes. home 1205 bets ROI -10.1% (+/-4.1), draw -0.6% (+/-6.4),
   away +2.7% (+/-4.3), over -1.9% (87 bets), under +12% (42 bets, noise). 'Edge' at Max odds outside the rules is
   mostly bookmaker outliers. App shows these as '✗ няма предимство' with edge struck through.
+- 2026-12-04: user wants CURRENT odds for BTTS/corners/cards anyway -> shown with untested Poisson estimate,
+  edge in GREY (never green, never best bet). Poisson vs Pinnacle often differs 20-40pp = our estimate is wrong.
 - BTTS/corners/cards/shots/fouls can NOT be tested: no historical odds in free data. Odds API per-event markets
   (btts, alternate_totals_corners/cards) cost ~1 credit per market per match and have no history; shots/fouls: no odds anywhere free.
 

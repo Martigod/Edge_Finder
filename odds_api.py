@@ -173,6 +173,7 @@ def event_rows(events, league, match_name, unknown):
             "Div": league, "Date": start.tz_convert(LOCAL_TZ).tz_localize(None).normalize(),
             "Time": start.tz_convert(LOCAL_TZ).strftime("%H:%M"),
             "HomeTeam": home, "AwayTeam": away, "n_bookmakers": len(prices),
+            "event_id": ev["id"], "sport": SPORTS[league],     # for fetch_extras()
         }
         for k, side in enumerate("HDA"):
             row[f"Avg{side}"] = all_odds[:, k].mean()   # same idea as football-data's Avg columns
@@ -214,6 +215,70 @@ def fetch_fixtures(key=None):
         print("Unknown team names (matches skipped) - add them to TEAM_NAMES in odds_api.py:")
         for name in sorted(unknown):
             print("   ", name)
+    return pd.DataFrame(rows)
+
+
+EVENT_URL = "https://api.the-odds-api.com/v4/sports/{sport}/events/{event}/odds"
+# extra markets, fetched per match: costs 1 credit per market that has odds = up to 3 credits per match
+EXTRA_MARKETS = {"btts": "btts", "alternate_totals_corners": "corners", "alternate_totals_cards": "cards"}
+
+
+def main_line(lines):
+    """{point: {bookmaker: [over, under]}} -> the point where over and under are closest (the "main" line)."""
+    def gap(point):
+        pairs = lines[point].values()
+        return np.mean([abs(o - u) for o, u in pairs]) - 0.001 * len(lines[point])   # tie: more bookmakers
+    return min(lines, key=gap) if lines else None
+
+
+def fetch_extras(fixtures, key=None):
+    """BTTS, corners and cards odds for the given fixtures (rows with event_id, sport).
+    One row per match: btts_avg_yes/no, btts_max_yes/no, btts_book_yes/no;
+    corners_line, corners_avg_over/under, corners_max_over/under, corners_book_over/under; same for cards."""
+    key = key or get_key()
+    rows, remaining = [], "?"
+    for _, f in fixtures.iterrows():
+        response = requests.get(EVENT_URL.format(sport=f["sport"], event=f["event_id"]), timeout=30, params={
+            "apiKey": key, "regions": "eu", "markets": ",".join(EXTRA_MARKETS), "oddsFormat": "decimal"})
+        if response.status_code in (401, 422, 404):
+            print(f"  extra markets for {f['HomeTeam']} - {f['AwayTeam']}: not available ({response.status_code})")
+            continue
+        response.raise_for_status()
+        remaining = response.headers.get("x-requests-remaining", remaining)
+        btts, totals, titles = {}, {"corners": {}, "cards": {}}, {}
+        for bm in response.json().get("bookmakers", []):
+            titles[bm["key"]] = bm.get("title", bm["key"])
+            for market in bm.get("markets", []):
+                name = EXTRA_MARKETS.get(market["key"])
+                if name == "btts":
+                    o = {x["name"]: x["price"] for x in market["outcomes"]}
+                    if o.get("Yes") and o.get("No"):
+                        btts[bm["key"]] = [o["Yes"], o["No"]]
+                elif name:
+                    by_point = {}
+                    for x in market["outcomes"]:
+                        by_point.setdefault(x.get("point"), {})[x["name"]] = x["price"]
+                    for point, o in by_point.items():
+                        if o.get("Over") and o.get("Under"):
+                            totals[name].setdefault(point, {})[bm["key"]] = [o["Over"], o["Under"]]
+        row = {"HomeTeam": f["HomeTeam"], "AwayTeam": f["AwayTeam"]}
+        tmp = {}
+        add_best(tmp, btts, titles, ["yes", "no"])
+        for side in ("yes", "no"):
+            row[f"btts_avg_{side}"], row[f"btts_max_{side}"] = tmp[f"Avg{side}"], tmp[f"Max{side}"]
+            row[f"btts_book_{side}"] = tmp[f"MaxBook{side}"]
+        for name, lines in totals.items():
+            point = main_line(lines)
+            row[f"{name}_line"] = point if point is not None else np.nan
+            tmp = {}
+            add_best(tmp, lines.get(point, {}), titles, ["over", "under"])
+            for side in ("over", "under"):
+                row[f"{name}_avg_{side}"], row[f"{name}_max_{side}"] = tmp[f"Avg{side}"], tmp[f"Max{side}"]
+                row[f"{name}_book_{side}"] = tmp[f"MaxBook{side}"]
+        rows.append(row)
+    if rows:
+        CREDITS_FILE.write_text(str(remaining), encoding="utf-8")
+    print(f"The Odds API extra markets (BTTS, corners, cards): {len(rows)} matches, credits left: {remaining}")
     return pd.DataFrame(rows)
 
 
