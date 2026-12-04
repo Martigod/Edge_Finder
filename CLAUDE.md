@@ -37,6 +37,7 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - app.py            Streamlit UI in Bulgarian (python -m streamlit run app.py -> localhost:8501): one "Обнови" button
                     (download+features+scan+tracker); tabs Мачове (match cards: verdict, chances, need/best odds,
                     form dots, plain-words "why") / История / Как работи. Own design, NOT a copy of the Statz app
+- totals.py         over/under 2.5 rules (written 2026-12-01 before results), same train/test as situations.py
 - team_names_bg.py  Bulgarian club names, display only (app.py); data/APIs keep football-data names
 - injuries.py       API-Football (free: seasons 2022-2024 only, key in api_football_key.txt): injuries vs market;
                     player stats download for starters (resumable, page<=3, 100 req/day)
@@ -57,6 +58,10 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - Injuries: market prices them overall (+-2pp). All-players-out split for favourites looked strong (0-1 out +9pp,
   4+ out ~0pp) but was found by exploring; counting only STARTERS out (partial, 353/976 games) shows NO effect.
   Advice given: do not pay for API-Football now; finish the player download (python injuries.py on later days).
+- totals.py (2026-12-01): NONE of 8 over/under 2.5 rules passed (all within +-1.5pp of market, ROI -3..-10%).
+  Market is efficient on goals totals. BTTS/corners/cards/fouls: no odds (BTTS only via expensive per-event
+  Odds API calls) -> shown in app as fold-out STATISTICS per match, explicitly not as bets: both teams last 10
+  + "В този мач (очаквано)" (attack vs other defence averaged; over 2.5 / BTTS chance by Poisson).
 - tracker.py tested with a simulated scan as of 27.11 (6 picks, 4 won, CLV -2%): too few to mean anything.
 
 ## Known limits
