@@ -23,6 +23,7 @@ import io
 from datetime import datetime
 
 import altair as alt
+from PIL import Image
 import requests
 import numpy as np
 import pandas as pd
@@ -137,6 +138,9 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 .big span {{color:#c3c9d6;}}
 .league {{display:inline-flex; align-items:center; gap:8px; color:var(--text); font-weight:600;}}
 .league .lg {{width:24px; height:24px; object-fit:contain; background:#fff; border-radius:6px; padding:2px;}}
+.st-key-leagues button p {{display:flex; align-items:center; gap:7px;}}
+.st-key-leagues button p::before {{content:""; width:18px; height:18px; border-radius:4px; background:#fff center/14px
+                                   no-repeat;}}
 .why {{padding:12px 18px; border-top:1px solid var(--line); color:#c3c9d6; font-size:.86rem; line-height:1.5;}}
 
 /* fold-outs */
@@ -247,28 +251,42 @@ def load_extras():
 
 
 @st.cache_data
-def league_logo(code):
-    """League logo as an <img> (embedded, so it works offline after the first download). "" if not available."""
-    path = LOGO_DIR / f"{code}.png"
+@st.cache_data
+def logo_uri(path, size=96):
+    """Logo file -> small PNG as a data: URI (embedded in the page; small, so the page stays fast). None if missing."""
     if not path.exists():
+        return None
+    img = Image.open(path).convert("RGBA")
+    img.thumbnail((size, size))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+
+
+def league_logo_uri(code):
+    """League logo (downloaded once to data/logos/) as a data: URI, or None."""
+    path = LOGO_DIR / f"{code}.png"
+    if not path.exists() and code in LEAGUES:
         try:
             response = requests.get(LOGO_URL.format(id=LEAGUES[code][1]), timeout=15)
             response.raise_for_status()
             LOGO_DIR.mkdir(parents=True, exist_ok=True)
             path.write_bytes(response.content)
         except Exception:
-            return ""
-    data = base64.b64encode(path.read_bytes()).decode()
-    return f'<img class="lg" src="data:image/png;base64,{data}" alt="">'
+            return None
+    return logo_uri(path)
+
+
+def league_logo(code):
+    uri = league_logo_uri(code)
+    return f'<img class="lg" src="{uri}" alt="">' if uri else ""
 
 
 @st.cache_data
 def team_logo(team):
     """Club logo as an embedded <img>, or "" if not downloaded yet (python team_logos.py)."""
-    path = logo_path(team)
-    if not path.exists():
-        return ""
-    return f'<img class="tl" src="data:image/png;base64,{base64.b64encode(path.read_bytes()).decode()}" alt="">'
+    uri = logo_uri(logo_path(team))
+    return f'<img class="tl" src="{uri}" alt="">' if uri else ""
 
 
 def league_html(code):
@@ -673,7 +691,11 @@ with tab_matches:
             f1, f2 = st.columns([2, 3])
             show = f1.segmented_control("Покажи", ["Със стойност", "И близо", "Всички"], default="И близо")
             leagues = f2.pills("Лиги", list(LEAGUES), selection_mode="multi", default=list(LEAGUES),
-                               format_func=lambda c: LEAGUES[c][0])
+                               format_func=lambda c: LEAGUES[c][0], key="leagues")
+            # a league logo in front of each button (CSS: the n-th button gets the n-th league's logo)
+            show_html("<style>" + "".join(
+                f'.st-key-leagues button:nth-of-type({n}) p::before {{background-image:url("{league_logo_uri(c)}");}}'
+                for n, c in enumerate(LEAGUES, start=1) if league_logo_uri(c)) + "</style>")
             keep = {"Със стойност": ["good"], "И близо": ["good", "warn"]}.get(show, ["good", "warn", "none"])
             view = picks[picks["kind"].isin(keep) & picks["League"].isin(leagues or [])]
             order = {"good": 0, "warn": 1, "none": 2}
@@ -726,7 +748,9 @@ with tab_history:
         result = [result_text(r) for _, r in log.iterrows()]
         st.dataframe(pd.DataFrame({
             "Дата": log["Date"].map(bg_date),
+            " ": log["League"].map(league_logo_uri),
             "Лига": log["League"].map(lambda c: LEAGUES[c][0] if c in LEAGUES else c),
+            "  ": log["Team"].map(lambda t: logo_uri(logo_path(t))),
             "Залог": log["Team"].map(bg),
             "Мач": log["HomeTeam"].map(bg) + " – " + log["AwayTeam"].map(bg),
             "Резултат": result,
@@ -735,6 +759,8 @@ with tab_history:
             "Стойност": np.where(log["best_odds"] >= log["need"], "✓", "—"),
             "Спрямо затварянето": log["clv"] * 100 if "clv" in log else np.nan,
         }).iloc[::-1], hide_index=True, width="stretch", column_config={
+            " ": st.column_config.ImageColumn(width=40),
+            "  ": st.column_config.ImageColumn(width=40),
             "Трябваше": st.column_config.NumberColumn(format="%.2f"),
             "Най-добър": st.column_config.NumberColumn(format="%.2f"),
             "Спрямо затварянето": st.column_config.NumberColumn(
