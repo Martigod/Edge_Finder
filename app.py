@@ -15,6 +15,7 @@ Edge is shown ONLY for markets where our estimate was tested on past seasons (th
 Other markets show their odds and expected numbers, marked "непроверено" / "няма коефициенти".
 Colours/theme: .streamlit/config.toml (dark) + the CSS below.
 """
+import base64
 import contextlib
 import html
 import json
@@ -22,6 +23,7 @@ import io
 from datetime import datetime
 
 import altair as alt
+import requests
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -33,13 +35,15 @@ import scanner
 import situations
 from situations import RULE_NAMES_BG
 import tracker
-from config import MATCHES_FILE, MIN_EDGE
+from config import DATA_DIR, MATCHES_FILE, MIN_EDGE
 from odds_api import CREDITS_FILE, get_key
 from team_names_bg import bg
 
-LEAGUES = {"E0": ("🏴", "Англия · Висша лига"), "SP1": ("🇪🇸", "Испания · Ла Лига"),
-           "D1": ("🇩🇪", "Германия · Бундеслига"), "I1": ("🇮🇹", "Италия · Серия А"),
-           "F1": ("🇫🇷", "Франция · Лига 1")}
+# league code -> (name, API-Football league id for the logo)
+LEAGUES = {"E0": ("Premier League", 39), "SP1": ("La Liga", 140), "D1": ("Bundesliga", 78),
+           "I1": ("Serie A", 135), "F1": ("Ligue 1", 61)}
+LOGO_URL = "https://media.api-sports.io/football/leagues/{id}.png"
+LOGO_DIR = DATA_DIR / "logos"     # downloaded once, then read from disk
 WEEKDAYS = ["понеделник", "вторник", "сряда", "четвъртък", "петък", "събота", "неделя"]
 MONTHS = ["януари", "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври",
           "ноември", "декември"]
@@ -128,6 +132,8 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 .big .bl {{font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#fcd34d;}}
 .big .be {{font-weight:700; color:#fcd34d; font-size:1rem;}}
 .big span {{color:#c3c9d6;}}
+.league {{display:inline-flex; align-items:center; gap:8px; color:var(--text); font-weight:600;}}
+.league .lg {{width:24px; height:24px; object-fit:contain; background:#fff; border-radius:6px; padding:2px;}}
 .why {{padding:12px 18px; border-top:1px solid var(--line); color:#c3c9d6; font-size:.86rem; line-height:1.5;}}
 
 /* fold-outs */
@@ -235,6 +241,27 @@ def load_extras():
         return {}
     ex = pd.read_csv(scanner.EXTRAS_FILE)
     return {(r["HomeTeam"], r["AwayTeam"]): r for _, r in ex.iterrows()}
+
+
+@st.cache_data
+def league_logo(code):
+    """League logo as an <img> (embedded, so it works offline after the first download). "" if not available."""
+    path = LOGO_DIR / f"{code}.png"
+    if not path.exists():
+        try:
+            response = requests.get(LOGO_URL.format(id=LEAGUES[code][1]), timeout=15)
+            response.raise_for_status()
+            LOGO_DIR.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(response.content)
+        except Exception:
+            return ""
+    data = base64.b64encode(path.read_bytes()).decode()
+    return f'<img class="lg" src="data:image/png;base64,{data}" alt="">'
+
+
+def league_html(code):
+    name = LEAGUES[code][0] if code in LEAGUES else code
+    return f'<span class="league">{league_logo(code) if code in LEAGUES else ""}{html.escape(name)}</span>'
 
 
 def last_games(m, team, before, n=5):
@@ -555,7 +582,6 @@ def match_markets(r, m, fixtures, extras):
 
 def card(r, m, e, rows, best):
     kind, label = verdict(best)
-    flag, league = LEAGUES.get(r["League"], ("", r["League"]))
     time = r["Time"] if isinstance(r.get("Time"), str) and r["Time"] else "—"
     home, away = r["HomeTeam"], r["AwayTeam"]
 
@@ -567,7 +593,7 @@ def card(r, m, e, rows, best):
     big = biggest_edge(rows, best)
     show_html(f"""
 <div class="mc">
-  <div class="mc-head"><span>{flag} {league}</span><span class="pill {kind}">{label}</span></div>
+  <div class="mc-head">{league_html(r["League"])}<span class="pill {kind}">{label}</span></div>
   <div class="mc-body">
     <div class="fixture">{team(home)}<div class="ko"><b>{time}</b>{bg_date(r['Date'], weekday=True)}</div>{team(away)}</div>
     {best_html(best) if best else '<div class="best"><div class="lbl">Няма коефициенти</div></div>'}
@@ -635,7 +661,7 @@ with tab_matches:
             f1, f2 = st.columns([2, 3])
             show = f1.segmented_control("Покажи", ["Със стойност", "И близо", "Всички"], default="И близо")
             leagues = f2.pills("Лиги", list(LEAGUES), selection_mode="multi", default=list(LEAGUES),
-                               format_func=lambda c: f"{LEAGUES[c][0]} {LEAGUES[c][1].split(' · ')[0]}")
+                               format_func=lambda c: LEAGUES[c][0])
             keep = {"Със стойност": ["good"], "И близо": ["good", "warn"]}.get(show, ["good", "warn", "none"])
             view = picks[picks["kind"].isin(keep) & picks["League"].isin(leagues or [])]
             order = {"good": 0, "warn": 1, "none": 2}
@@ -688,7 +714,7 @@ with tab_history:
         result = [result_text(r) for _, r in log.iterrows()]
         st.dataframe(pd.DataFrame({
             "Дата": log["Date"].map(bg_date),
-            "Лига": log["League"].map(lambda c: " ".join(LEAGUES.get(c, ("", c)))),
+            "Лига": log["League"].map(lambda c: LEAGUES[c][0] if c in LEAGUES else c),
             "Залог": log["Team"].map(bg),
             "Мач": log["HomeTeam"].map(bg) + " – " + log["AwayTeam"].map(bg),
             "Резултат": result,
