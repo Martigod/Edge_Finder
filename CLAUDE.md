@@ -102,3 +102,6 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - Every feature must use only matches played BEFORE the match being predicted; keep the leak check passing.
 - Do not suppress pandas warnings; fix their cause.
 - Never commit odds_api_key.txt, api_football_key.txt or data/.
+- Git (since 2026-12-04): never commit straight to main. One branch per change: feature/<name>, fix/<name> or
+  chore/<name> from main -> commit -> `git merge --no-ff` into main ("Merge <branch>: <title>") -> push main + branch.
+  History was rewritten into 16 such branches on 2026-12-04; the old linear history is kept in backup/old-main.
