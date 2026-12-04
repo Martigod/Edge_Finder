@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from config import DATA_DIR, MATCHES_FILE
+from situations import RULE_NAMES_BG
 
 LOG_FILE = DATA_DIR / "picks_log.csv"
 KEY = ["Date", "HomeTeam", "AwayTeam", "Team"]
@@ -58,9 +59,9 @@ def log_picks(picks):
 
 
 def settle(log):
-    """Adds result, closing odds and CLV from data/matches.csv (matches already played)."""
+    """Adds result, score, closing odds and CLV from data/matches.csv (matches already played)."""
     m = pd.read_csv(MATCHES_FILE, parse_dates=["Date"], low_memory=False)
-    for c in ["won", "closing_avg", "clv"]:
+    for c in ["won", "home_goals", "away_goals", "closing_avg", "clv"]:
         log[c] = np.nan
     for i, r in log.iterrows():
         g = m[(m["HomeTeam"] == r["HomeTeam"]) & (m["AwayTeam"] == r["AwayTeam"])
@@ -70,6 +71,7 @@ def settle(log):
         x = g.iloc[0]
         home = r["Team"] == r["HomeTeam"]
         log.at[i, "won"] = float(x["FTHG"] > x["FTAG"]) if home else float(x["FTAG"] > x["FTHG"])
+        log.at[i, "home_goals"], log.at[i, "away_goals"] = x["FTHG"], x["FTAG"]
         closing = x.get("AvgCH" if home else "AvgCA", np.nan)
         log.at[i, "closing_avg"] = closing
         if pd.notna(closing) and pd.notna(r["avg_odds"]):
@@ -85,10 +87,10 @@ def summary(label, g):
     """One line: picks, wins vs our expectation, CLV."""
     done = g[g["won"].notna()]
     if done.empty:
-        return f"  {label:34s} picks={len(g):3d}  none played yet"
+        return f"  {label:34s} препоръки={len(g):3d}  още няма изиграни"
     clv = done["clv"].dropna()
-    return (f"  {label:34s} picks={len(g):3d}  played={len(done):3d}  won={done['won'].mean():5.1%}"
-            f"  expected={done['ours'].mean():5.1%}  market={done['market'].mean():5.1%}"
+    return (f"  {label:34s} препоръки={len(g):3d}  изиграни={len(done):3d}  спечелени={done['won'].mean():5.1%}"
+            f"  очаквахме={done['ours'].mean():5.1%}  пазарът={done['market'].mean():5.1%}"
             + (f"  CLV={clv.mean():+5.1%} (+/-{clv.std(ddof=1) / np.sqrt(len(clv)):.1%})" if len(clv) > 1 else ""))
 
 
@@ -96,36 +98,36 @@ def betting_line(label, g, odds_col):
     """Profit of 1 unit on every played pick in g at the odds in odds_col."""
     done = g[g["won"].notna() & g[odds_col].notna()]
     if done.empty:
-        return f"  {label:34s} no played bets"
+        return f"  {label:34s} още няма изиграни залози"
     p = profit(done[odds_col].to_numpy(dtype=float), done["won"].to_numpy())
     se = p.std(ddof=1) / np.sqrt(len(p)) if len(p) > 1 else float("nan")
-    return (f"  {label:34s} bets={len(p):3d}  won={done['won'].mean():5.1%}  avg odds={done[odds_col].mean():4.2f}"
-            f"  profit={p.sum():+6.2f} units  ROI={p.mean():+6.1%} (+/-{se:.1%})")
+    return (f"  {label:34s} залози={len(p):3d}  спечелени={done['won'].mean():5.1%}  ср. коеф.={done[odds_col].mean():4.2f}"
+            f"  печалба={p.sum():+6.2f} ед.  доходност={p.mean():+6.1%} (+/-{se:.1%})")
 
 
 def main():
     log = read_log()
     if log.empty:
-        print(f"No picks logged yet ({LOG_FILE}). Run python scanner.py first.")
+        print(f"Още няма записани препоръки ({LOG_FILE}). Пусни първо python scanner.py.")
         return
     log = settle(log)
     log.to_csv(LOG_FILE, index=False, encoding="utf-8-sig")
 
     value_best = log[log["best_odds"] >= log["need"]]
 
-    print(f"Picks logged: {len(log)}  ({log['Date'].min():%d.%m.%Y} - {log['Date'].max():%d.%m.%Y}), "
-          f"played: {int(log['won'].notna().sum())}")
-    print("\nDID THE PICKS WIN AS OFTEN AS WE SAID? (expected = our estimate, market = average odds)")
-    print(summary("all picks", log))
+    print(f"Записани препоръки: {len(log)}  ({log['Date'].min():%d.%m.%Y} - {log['Date'].max():%d.%m.%Y}), "
+          f"изиграни: {int(log['won'].notna().sum())}")
+    print("\nПЕЧЕЛЯТ ЛИ ТОЛКОВА ЧЕСТО, КОЛКОТО КАЗАХМЕ? (очаквахме = нашата оценка, пазарът = средните коефициенти)")
+    print(summary("всички препоръки", log))
     for rule, g in log.groupby("rule"):
-        print(summary(rule, g))
+        print(summary(RULE_NAMES_BG.get(rule, rule), g))
 
-    print("\nBETTING 1 UNIT ONLY ON PICKS WITH VALUE (odds >= need)")
-    print(betting_line("at the best odds (any bookmaker)", value_best, "best_odds"))
+    print("\nПО 1 ЕДИНИЦА САМО НА ПРЕПОРЪКИТЕ СЪС СТОЙНОСТ (коефициент >= нужния)")
+    print(betting_line("при най-добрия коефициент", value_best, "best_odds"))
 
-    print("\nHow to read it: with tens of bets, profit is mostly luck. Watch 'won' vs 'expected' and CLV:\n"
-          "CLV > 0 on average over 50+ picks = we see value before the market does - the best early sign.")
-    print(f"\nFull list: {LOG_FILE}")
+    print("\nКак да се чете: при десетки залози печалбата е най-вече късмет. Гледай 'спечелени' срещу 'очаквахме'\n"
+          "и CLV: CLV > 0 средно след 50+ препоръки = виждаме стойността преди пазара - най-ранният честен знак.")
+    print(f"\nЦелият списък: {LOG_FILE}")
 
 
 if __name__ == "__main__":

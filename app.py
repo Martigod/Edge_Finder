@@ -24,13 +24,18 @@ import download_data
 import features
 import scanner
 import situations
+from situations import RULE_NAMES_BG
 import tracker
 from config import MATCHES_FILE, MIN_EDGE
 from odds_api import CREDITS_FILE, get_key
+from team_names_bg import bg
 
-LEAGUES = {"E0": ("🏴", "Висша лига"), "SP1": ("🇪🇸", "Ла Лига"), "D1": ("🇩🇪", "Бундеслига"),
-           "I1": ("🇮🇹", "Серия А"), "F1": ("🇫🇷", "Лига 1")}
-WEEKDAYS = ["пон", "вт", "ср", "чет", "пет", "съб", "нед"]
+LEAGUES = {"E0": ("🏴", "Англия · Висша лига"), "SP1": ("🇪🇸", "Испания · Ла Лига"),
+           "D1": ("🇩🇪", "Германия · Бундеслига"), "I1": ("🇮🇹", "Италия · Серия А"),
+           "F1": ("🇫🇷", "Франция · Лига 1")}
+WEEKDAYS = ["понеделник", "вторник", "сряда", "четвъртък", "петък", "събота", "неделя"]
+MONTHS = ["януари", "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври",
+          "ноември", "декември"]
 NEAR = 0.03          # "close to value": best odds at most this much below the odds needed
 
 # Colours: one data series (slot 1 of the chart palette) + fixed status colours, always shown with icon + text
@@ -67,6 +72,11 @@ st.markdown(f"""
 .dot:focus .tip, .dot:hover .tip {{display:block;}}
 .dot:focus {{box-shadow:0 0 0 2px {BLUE};}}
 .why {{margin-top:10px; font-size:.92rem;}}
+/* Streamlit's own top bar (menu ⋮, Deploy, "Running...") is English and cannot be translated: hide it.
+   Refresh with F5 instead of the menu's "Rerun". */
+header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatusWidget"],
+[data-testid="stDecoration"], #MainMenu {{display:none !important;}}
+.block-container {{padding-top:2rem;}}
 </style>""", unsafe_allow_html=True)
 
 
@@ -87,8 +97,29 @@ def show_html(text):
     st.markdown("\n".join(line.strip() for line in text.splitlines()), unsafe_allow_html=True)
 
 
+def bg_date(d, weekday=False):
+    """2026-12-02 -> "2 декември" or, with weekday=True, "сряда, 2 декември"."""
+    text = f"{d.day} {MONTHS[d.month - 1]}"
+    return f"{WEEKDAYS[d.weekday()]}, {text}" if weekday else text
+
+
+def result_text(r):
+    """History row -> "✓ победа · Барселона 2:1 Атлетико Мадрид", "✗ загуба · …" or "⏳ предстои"."""
+    if "won" not in r or pd.isna(r["won"]):
+        return "⏳ предстои"
+    word = "✓ победа" if r["won"] == 1 else "✗ загуба"
+    if pd.notna(r.get("home_goals")):
+        if r["home_goals"] == r["away_goals"]:
+            word = "✗ равен"      # the bet (team to win) is lost on a draw too
+        return f"{word} · {bg(r['HomeTeam'])} {int(r['home_goals'])}:{int(r['away_goals'])} {bg(r['AwayTeam'])}"
+    return word
+
+
 def file_time(path):
-    return datetime.fromtimestamp(path.stat().st_mtime).strftime("%d.%m %H:%M") if path.exists() else "никога"
+    if not path.exists():
+        return "никога"
+    t = datetime.fromtimestamp(path.stat().st_mtime)
+    return f"{bg_date(t)}, {t:%H:%M}"
 
 
 @st.cache_data
@@ -107,7 +138,7 @@ def last_games(m, team, before, n=5):
         home = r.HomeTeam == team
         gf, ga = (r.FTHG, r.FTAG) if home else (r.FTAG, r.FTHG)
         letter = "П" if gf > ga else "Р" if gf == ga else "З"   # победа / равен / загуба
-        out.append((letter, f"{r.HomeTeam} {int(r.FTHG)}:{int(r.FTAG)} {r.AwayTeam}"))
+        out.append((letter, f"{bg(r.HomeTeam)} {int(r.FTHG)}:{int(r.FTAG)} {bg(r.AwayTeam)}"))
     return out
 
 
@@ -137,7 +168,7 @@ def why_text(r):
     if pd.notna(r.get("shot_bal")) and r["shot_bal"] >= 6:
         parts.append(f"доминира по удари (+{r['shot_bal']:.0f} на мач)")
     extra = r["p_est"] - r["mkt"]
-    return (f"<b>{html.escape(r['Team'])}</b> " + ", ".join(parts) +
+    return (f"<b>{html.escape(bg(r['Team']))}</b> " + ", ".join(parts) +
             f". В минали сезони такива отбори печелят по-често, отколкото казват коефициентите – "
             f"затова нашата оценка е с {extra * 100:.0f} т. по-висока.")
 
@@ -145,10 +176,10 @@ def why_text(r):
 def card(r, m):
     kind, label = verdict(r["odds_max"], r["min_odds"])
     flag, league = LEAGUES.get(r["League"], ("", r["League"]))
-    day = f"{WEEKDAYS[r['Date'].weekday()]} {r['Date']:%d.%m}"
+    day = bg_date(r["Date"], weekday=True)
     time = f" · {r['Time']}" if isinstance(r.get("Time"), str) and r["Time"] else ""
     home, away = r["HomeTeam"], r["AwayTeam"]
-    name = lambda t: f'<span class="pick">{html.escape(t)}</span>' if t == r["Team"] else html.escape(t)
+    name = lambda t: f'<span class="pick">{html.escape(bg(t))}</span>' if t == r["Team"] else html.escape(bg(t))
     best = f"{r['odds_max']:.2f}" if pd.notna(r["odds_max"]) else "—"
     where = html.escape(r["best_book"]) if isinstance(r.get("best_book"), str) and r["best_book"] else ""
     show_html(f"""
@@ -156,7 +187,7 @@ def card(r, m):
   <div class="top"><span>{flag} {league}</span><span>{day}{time}</span></div>
   <div class="teams">{name(home)} <span style="opacity:.5">–</span> {name(away)}</div>
   <span class="badge {kind}">{label}</span>
-  <span style="margin-left:8px; font-size:.9rem">Залог: <b>победа на {html.escape(r['Team'])}</b></span>
+  <span style="margin-left:8px; font-size:.9rem">Залог: <b>победа на {html.escape(bg(r['Team']))}</b></span>
   <div class="row">
     <div><div class="k">Шанс по пазара</div><div class="v">{r['mkt']:.0%}</div>
          <div class="bar"><div style="width:{r['mkt'] * 100:.0f}%; background:{GREY}"></div></div>
@@ -166,8 +197,8 @@ def card(r, m):
          <div class="k" style="margin-top:10px">Най-добър сега</div><div class="v">{best}</div>
          <div class="k">{where}</div></div>
     <div><div class="k">Форма (последни 5, най-новият вдясно) – натисни за резултата</div>
-         <div style="margin:4px 0">{form_html(last_games(m, home, r['Date']))} &nbsp;{html.escape(home)}</div>
-         <div>{form_html(last_games(m, away, r['Date']))} &nbsp;{html.escape(away)}</div></div>
+         <div style="margin:4px 0">{form_html(last_games(m, home, r['Date']))} &nbsp;{html.escape(bg(home))}</div>
+         <div>{form_html(last_games(m, away, r['Date']))} &nbsp;{html.escape(bg(away))}</div></div>
   </div>
   <div class="why">{why_text(r)}</div>
 </div>""")
@@ -254,18 +285,18 @@ with tab_history:
             c1.metric("Спечелени", f"{played['won'].mean():.0%}",
                       f"{100 * (played['won'].mean() - played['ours'].mean()):+.0f} т. спрямо очакваното")
             c2.metric("Очаквахме", f"{played['ours'].mean():.0%}")
-            c3.metric("CLV", f"{clv.mean():+.1%}" if len(clv) else "—",
+            c3.metric("Спрямо затварянето (CLV)", f"{clv.mean():+.1%}" if len(clv) else "—",
                       help="Нашият коефициент спрямо затварящия. Над 0 средно = пазарът се движи към нас. "
                            "Най-сигурният ранен знак за предимство (след ~50 препоръки).")
             c4.metric("Печалба", f"{profit.sum():+.2f} ед.", f"{len(bets)} залога със стойност", delta_color="off")
             if len(bets) >= 2:
-                curve = bets.assign(cum=np.cumsum(profit), n=range(1, len(bets) + 1))
+                curve = bets.assign(cum=np.cumsum(profit), n=range(1, len(bets) + 1), TeamBG=bets["Team"].map(bg))
                 base = alt.Chart(curve).encode(
                     x=alt.X("n:Q", title="Залог №", axis=alt.Axis(tickMinStep=1, grid=False)),
                     y=alt.Y("cum:Q", title="Печалба (единици)"))
                 line = base.mark_line(color=BLUE, strokeWidth=2, point=alt.OverlayMarkDef(size=64, color=BLUE))
                 hover = base.mark_point(size=400, opacity=0).encode(tooltip=[
-                    alt.Tooltip("Date:T", title="Дата", format="%d.%m.%Y"), alt.Tooltip("Team:N", title="Отбор"),
+                    alt.Tooltip("Date:T", title="Дата", format="%d.%m.%Y"), alt.Tooltip("TeamBG:N", title="Отбор"),
                     alt.Tooltip("best_odds:Q", title="Коефициент", format=".2f"),
                     alt.Tooltip("cum:Q", title="Печалба общо", format="+.2f")])
                 zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=GREY, strokeDash=[4, 4]).encode(y="y:Q")
@@ -274,21 +305,22 @@ with tab_history:
         else:
             st.info("Още няма изиграни препоръки.")
 
-        result = log["won"].map({1.0: "✓ победа", 0.0: "✗ загуба"}).fillna("⏳ предстои") if "won" in log else "⏳ предстои"
+        result = [result_text(r) for _, r in log.iterrows()]
         st.dataframe(pd.DataFrame({
-            "Дата": log["Date"].dt.strftime("%d.%m"),
+            "Дата": log["Date"].map(bg_date),
             "Лига": log["League"].map(lambda c: " ".join(LEAGUES.get(c, ("", c)))),
-            "Залог": log["Team"],
-            "Мач": log["HomeTeam"] + " – " + log["AwayTeam"],
+            "Залог": log["Team"].map(bg),
+            "Мач": log["HomeTeam"].map(bg) + " – " + log["AwayTeam"].map(bg),
             "Резултат": result,
             "Трябваше": log["need"],
             "Най-добър": log["best_odds"],
             "Стойност": np.where(log["best_odds"] >= log["need"], "✓", "—"),
-            "CLV": log["clv"] * 100 if "clv" in log else np.nan,
+            "Спрямо затварянето": log["clv"] * 100 if "clv" in log else np.nan,
         }).iloc[::-1], hide_index=True, width="stretch", column_config={
             "Трябваше": st.column_config.NumberColumn(format="%.2f"),
             "Най-добър": st.column_config.NumberColumn(format="%.2f"),
-            "CLV": st.column_config.NumberColumn(format="%+.1f%%"),
+            "Спрямо затварянето": st.column_config.NumberColumn(
+                format="%+.1f%%", help="Нашият коефициент спрямо този точно преди мача (CLV). Над 0 = пазарът се е движил към нас."),
         })
 
 # ---------------------------------------------------------------- page 3: how it works
@@ -315,7 +347,7 @@ with tab_how:
         rep = pd.read_csv(situations.REPORT_FILE)
         rep = rep[rep["n"] > 0]
         st.dataframe(pd.DataFrame({
-            "Правило": rep["rule"],
+            "Правило": rep["rule"].map(lambda r: RULE_NAMES_BG.get(r, r)),
             "Част": rep["part"].map({"train": "стари сезони", "test": "текущ сезон"}),
             "Минава": np.where(rep["passed"], "✓", "—"),
             "Мачове": rep["n"].astype(int),

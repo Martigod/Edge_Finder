@@ -59,6 +59,27 @@ RULES = {
 }
 
 
+# Rule names in Bulgarian, for what the user reads (app.py, tracker.py). The code keeps the English names.
+RULE_NAMES_BG = {
+    "fav65 (any strong favourite)": "Силен фаворит (65%+)",
+    "fav75 (very strong favourite)": "Много силен фаворит (75%+)",
+    "fav65 + win streak 3+": "Фаворит + 3+ поредни победи",
+    "fav65 + win streak 4+": "Фаворит + 4+ поредни победи",
+    "fav65 + unbeaten 6+": "Фаворит + 6+ мача без загуба",
+    "fav65 + form 2.4+ pts/game (last 5)": "Фаворит + форма 2.4+ точки на мач",
+    "fav65 + shot dominance 6+": "Фаворит + доминация по удари",
+    "fav65 + win streak 3+ + shot dom. 6+": "Фаворит + 3+ победи + доминация по удари",
+    "fav65 + opponent lost 3+ in a row": "Фаворит + съперникът с 3+ поредни загуби",
+    "fav65 + 2+ more rest days than opp.": "Фаворит + 2+ дни повече почивка",
+    "fav65 at home": "Фаворит домакин",
+    "fav65 away": "Фаворит гост",
+    "fav55-65 + win streak 4+": "Лек фаворит (55-65%) + 4+ победи",
+    "any team + win streak 4+": "Всеки отбор + 4+ поредни победи",
+    "underdog (<40%) + win streak 3+": "Аутсайдер (<40%) + 3+ поредни победи",
+    "fav65 + xG dominance 0.8+": "Фаворит + xG доминация",
+    "fav65 + win streak 3+ not lucky (xG)": "Фаворит + 3+ победи без късмет (xG)",
+}
+
 # ---------------------------------------------------------------- data
 def fair_win_prob(df, cols):
     """Odds -> probabilities without the bookmaker margin. Returns (home, draw, away) columns."""
