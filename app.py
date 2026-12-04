@@ -43,7 +43,7 @@ LEAGUES = {"E0": ("🏴", "Англия · Висша лига"), "SP1": ("🇪�
 WEEKDAYS = ["понеделник", "вторник", "сряда", "четвъртък", "петък", "събота", "неделя"]
 MONTHS = ["януари", "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври",
           "ноември", "декември"]
-NEAR = 0.03          # "close to value": best odds at most this much below the odds needed
+BIG_EDGE = 0.10      # a market with at least this edge gets its own eye-catching strip on the card
 STAT_GAMES = 10      # match statistics use each team's last 10 games
 
 # Colours: one data series + fixed status colours (always shown with an icon + text, never colour alone)
@@ -72,7 +72,7 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 .brand p {{margin:0; color:var(--muted); font-size:.85rem;}}
 
 /* KPI tiles */
-.kpis {{display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:8px 0 14px;}}
+.kpis {{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:8px 0 14px;}}
 .kpi {{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px;}}
 .kpi .l {{color:var(--muted); font-size:.78rem; font-weight:500; text-transform:uppercase; letter-spacing:.04em;}}
 .kpi .n {{font-size:1.7rem; font-weight:700; margin-top:2px;}}
@@ -122,6 +122,12 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 .dot:focus .tip, .dot:hover .tip {{display:block;}}
 .dot:focus {{box-shadow:0 0 0 2px var(--blue);}}
 
+.big {{display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:10px 18px; font-size:.86rem;
+        border-top:1px solid var(--line); background:linear-gradient(90deg,rgba(251,179,21,.16),rgba(251,179,21,.03));
+        border-left:3px solid var(--warn);}}
+.big .bl {{font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#fcd34d;}}
+.big .be {{font-weight:700; color:#fcd34d; font-size:1rem;}}
+.big span {{color:#c3c9d6;}}
 .why {{padding:12px 18px; border-top:1px solid var(--line); color:#c3c9d6; font-size:.86rem; line-height:1.5;}}
 
 /* fold-outs */
@@ -413,7 +419,7 @@ def markets_html(rows):
             edge = f'<td class="{edge_class(x["edge"])}">{x["edge"]:+.1%}</td>'
         else:
             edge = "<td>—</td>"
-        cls = ' class="top"' if x["status"] == "tested" else ""
+        cls = ' class="top"' if x.get("mark") else ""
         body += (f'<tr{cls} title="{html.escape(tip)}"><td>{html.escape(x["name"])}</td><td>{odds}</td>'
                  f'<td>{num(x["mkt"], ".0%")}</td><td>{ours}</td>{edge}<td>{tag}</td></tr>')
     n_odds = sum(pd.notna(x["odds"]) for x in rows)
@@ -452,10 +458,49 @@ def teams_html(e, r):
             f'шансовете по Поасон. Проценти при отборите = в колко от мачовете им се е случило.</div></details>')
 
 
-def verdict(best, need):
-    if pd.notna(best) and best >= need:
+def with_need(x):
+    """Adds the lowest odds that still give MIN_EDGE (ours x odds - 1 >= MIN_EDGE), if missing."""
+    x = dict(x)
+    x.setdefault("need", (1 + MIN_EDGE) / x["ours"])
+    return x
+
+
+def best_bet(rows):
+    """The MOST LIKELY market that still has a positive edge. If no market has a positive edge:
+    the one with the highest edge (the card then says "Няма стойност")."""
+    with_edge = [x for x in rows if pd.notna(x["edge"])]
+    if not with_edge:
+        return None
+    positive = [x for x in with_edge if x["edge"] > 0]
+    if positive:
+        return with_need(max(positive, key=lambda x: x["ours"]))
+    return with_need(max(with_edge, key=lambda x: x["edge"]))
+
+
+def biggest_edge(rows, best):
+    """The market with the biggest edge, if it is at least BIG_EDGE and not already the best bet."""
+    with_edge = [x for x in rows if pd.notna(x["edge"])]
+    if not with_edge:
+        return None
+    top = max(with_edge, key=lambda x: x["edge"])
+    return top if top["edge"] >= BIG_EDGE and (best is None or top["name"] != best["name"]) else None
+
+
+def big_html(x):
+    """Eye-catching strip: the market with a huge edge."""
+    tag, _ = STATUS[x["status"]]
+    book = f' · {html.escape(x["book"])}' if x["book"] else ""
+    return (f'<div class="big"><span class="bl">🔥 Най-голям edge</span><b>{html.escape(x["name"])}</b>'
+            f'<span class="be">{x["edge"]:+.1%}</span><span>коеф. {num(x["odds"], ".2f")}{book}</span>'
+            f'<span>шанс {x["ours"]:.0%}</span>{tag}</div>')
+
+
+def verdict(best):
+    """Card colour from the best bet's edge."""
+    edge = best["edge"] if best else np.nan
+    if pd.notna(edge) and edge >= MIN_EDGE:
         return "good", "Има стойност"
-    if pd.notna(best) and best >= need - NEAR:
+    if pd.notna(edge) and edge >= 0:
         return "warn", "Близо до стойност"
     return "none", "Няма стойност"
 
@@ -476,17 +521,18 @@ def why_text(r):
 
 
 def best_html(x):
-    """The panel with the best bet: the tested market with the highest edge."""
+    """The panel with the best bet: the market with the highest edge, with its label (доказано / груба оценка...)."""
     edge = x["edge"]
     edge_txt = f'<div class="v {edge_class(edge)}">{edge:+.1%}</div>' if pd.notna(edge) else '<div class="v">—</div>'
+    tag, tip = STATUS[x["status"]]
     bars = "".join(f'<div class="r"><span>{lbl}</span><div class="t"><div style="width:{p * 100:.0f}%;'
                    f'background:{c}"></div></div><span class="p">{p:.0%}</span></div>'
                    for lbl, p, c in (("Пазарът", x["mkt"], GREY), ("Наша оценка", x["ours"], BLUE)))
     book = f'<div class="bk">Най-добър коефициент: {html.escape(x["book"])}</div>' if x["book"] else ""
     return f"""
 <div class="best">
-  <div class="lbl">Най-добър залог</div>
-  <div class="bet">{html.escape(x['name'])}</div>
+  <div class="lbl">Най-добър залог · най-вероятен с положителен edge</div>
+  <div class="bet">{html.escape(x['name'])} <span title="{html.escape(x.get('test', tip))}">{tag}</span></div>
   <div class="grid">
     <div><div class="k">Edge</div>{edge_txt}</div>
     <div><div class="k">Коеф. сега</div><div class="v num">{num(x['odds'], '.2f')}</div></div>
@@ -497,28 +543,36 @@ def best_html(x):
 </div>"""
 
 
-def card(r, m, fixtures, extras):
-    kind, label = verdict(r["odds_max"], r["min_odds"])
+def match_markets(r, m, fixtures, extras):
+    """All markets of a match + the best one by edge."""
+    e = expectations(m, r)
+    rows = market_rows(r, fixtures.get((r["HomeTeam"], r["AwayTeam"])), e, extras.get((r["HomeTeam"], r["AwayTeam"])))
+    best = best_bet(rows)
+    for x in rows:   # highlight the best bet's row in the table
+        x["mark"] = best is not None and x["name"] == best["name"]
+    return e, rows, best
+
+
+def card(r, m, e, rows, best):
+    kind, label = verdict(best)
     flag, league = LEAGUES.get(r["League"], ("", r["League"]))
     time = r["Time"] if isinstance(r.get("Time"), str) and r["Time"] else "—"
     home, away = r["HomeTeam"], r["AwayTeam"]
-    e = expectations(m, r)
-    rows = market_rows(r, fixtures.get((home, away)), e, extras.get((home, away)))
-    tested = [x for x in rows if x["status"] == "tested" and "need" in x]   # only bets with a proven edge
-    best = max(tested, key=lambda x: x["edge"] if pd.notna(x["edge"]) else -9)
 
     def team(t):
-        cls = "nm pick" if t == r["Team"] else "nm"
+        cls = "nm pick" if best and best["name"] == f"Победа {bg(t)}" else "nm"
         return (f'<div class="team"><div class="{cls}">{html.escape(bg(t))}</div>'
                 f'{form_html(last_games(m, t, r["Date"]))}</div>')
 
+    big = biggest_edge(rows, best)
     show_html(f"""
 <div class="mc">
   <div class="mc-head"><span>{flag} {league}</span><span class="pill {kind}">{label}</span></div>
   <div class="mc-body">
     <div class="fixture">{team(home)}<div class="ko"><b>{time}</b>{bg_date(r['Date'], weekday=True)}</div>{team(away)}</div>
-    {best_html(best)}
+    {best_html(best) if best else '<div class="best"><div class="lbl">Няма коефициенти</div></div>'}
   </div>
+  {big_html(big) if big else ""}
   <div class="why">{why_text(r)}</div>
   {markets_html(rows)}
   {teams_html(e, r)}
@@ -565,11 +619,18 @@ with tab_matches:
         if picks.empty:
             st.info("Мачовете от последното сканиране вече са изиграни. Натисни **Обнови данните**.")
         else:
-            picks["kind"] = [verdict(b, n)[0] for b, n in zip(picks["odds_max"], picks["min_odds"])]
+            m = load_matches(MATCHES_FILE.stat().st_mtime)
+            fixtures, extras = load_fixtures(), load_extras()
+            # every match: all markets and the best bet by edge (from ANY market)
+            info = {i: match_markets(r, m, fixtures, extras) for i, r in picks.iterrows()}
+            picks["kind"] = [verdict(info[i][2])[0] for i in picks.index]
+            picks["best_edge"] = [info[i][2]["edge"] if info[i][2] else -9 for i in picks.index]
             n_good, n_warn = int((picks["kind"] == "good").sum()), int((picks["kind"] == "warn").sum())
-            show_html(kpis_html([("Със стойност", n_good, f"edge поне {MIN_EDGE:.0%} при най-добрия коефициент"),
-                                 ("Близо до стойност", n_warn, f"до {NEAR:.2f} под нужния коефициент"),
-                                 ("Мачове в списъка", len(picks), "отговарят на проверено правило")]))
+            n_big = sum(any(pd.notna(x["edge"]) and x["edge"] >= BIG_EDGE for x in info[i][1]) for i in picks.index)
+            show_html(kpis_html([("Със стойност", n_good, f"най-добрият залог има edge поне {MIN_EDGE:.0%}"),
+                                 ("Близо до стойност", n_warn, f"най-добрият залог има edge между 0 и {MIN_EDGE:.0%}"),
+                                 ("🔥 Огромен edge", n_big, f"мачове с пазар с edge поне {BIG_EDGE:.0%}"),
+                                 ("Мачове в списъка", len(picks), "силни фаворити по проверените правила")]))
 
             f1, f2 = st.columns([2, 3])
             show = f1.segmented_control("Покажи", ["Със стойност", "И близо", "Всички"], default="И близо")
@@ -578,14 +639,12 @@ with tab_matches:
             keep = {"Със стойност": ["good"], "И близо": ["good", "warn"]}.get(show, ["good", "warn", "none"])
             view = picks[picks["kind"].isin(keep) & picks["League"].isin(leagues or [])]
             order = {"good": 0, "warn": 1, "none": 2}
-            view = view.assign(o=view["kind"].map(order)).sort_values(["o", "Date"])
+            view = view.assign(o=view["kind"].map(order)).sort_values(["o", "best_edge"], ascending=[True, False])
 
             if view.empty:
                 st.info("Няма мачове за този избор. Пробвай „Всички“.")
-            m = load_matches(MATCHES_FILE.stat().st_mtime)
-            fixtures, extras = load_fixtures(), load_extras()
-            for _, r in view.iterrows():
-                card(r, m, fixtures, extras)
+            for i, r in view.iterrows():
+                card(r, m, *info[i])
             st.caption("Провери коефициента у своя букмейкър: ако е поне колкото „Нужен поне“, "
                        "залогът има стойност по нашата оценка. Коефициентите се менят до мача.")
 
