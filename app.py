@@ -134,6 +134,8 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
         border-top:1px solid var(--line); background:linear-gradient(90deg,rgba(251,179,21,.16),rgba(251,179,21,.03));
         border-left:3px solid var(--warn);}}
 .big .bl {{font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#fcd34d;}}
+.big .mn {{display:inline-flex; align-items:center; gap:6px; color:var(--text);}}
+.big .ml {{width:22px; height:22px; object-fit:contain; background:#fff; border-radius:50%; padding:2px;}}
 .big .be {{font-weight:700; color:#fcd34d; font-size:1rem;}}
 .big span {{color:#c3c9d6;}}
 .league {{display:inline-flex; align-items:center; gap:8px; color:var(--text); font-weight:600;}}
@@ -551,11 +553,12 @@ def biggest_edge(rows, best):
     return top if top["edge"] >= BIG_EDGE and (best is None or top["name"] != best["name"]) else None
 
 
-def big_html(x):
-    """Eye-catching strip: the market with a huge edge."""
+def big_html(x, home, away):
+    """Eye-catching strip: the market with a huge edge. Logos: the team of a win bet, else both teams."""
     tag, _ = STATUS[x["status"]]
+    logos = "".join(team_logo(t).replace('class="tl"', 'class="ml"') for t in x.get("logos") or [home, away])
     book = f' · {html.escape(x["book"])}' if x["book"] else ""
-    return (f'<div class="big"><span class="bl">🔥 Най-голям edge</span><b>{html.escape(x["name"])}</b>'
+    return (f'<div class="big"><span class="bl">🔥 Най-голям edge</span><span class="mn">{logos}<b>{html.escape(x["name"])}</b></span>'
             f'<span class="be">{x["edge"]:+.1%}</span><span>коеф. {num(x["odds"], ".2f")}{book}</span>'
             f'<span>шанс {x["ours"]:.0%}</span>{tag}</div>')
 
@@ -636,7 +639,7 @@ def card(r, m, e, rows, best):
     <div class="fixture">{team(home)}<div class="ko"><b>{time}</b>{bg_date(r['Date'], weekday=True)}</div>{team(away)}</div>
     {best_html(best) if best else '<div class="best"><div class="lbl">Няма коефициенти</div></div>'}
   </div>
-  {big_html(big) if big else ""}
+  {big_html(big, home, away) if big else ""}
   <div class="why">{why_text(r)}</div>
   {markets_html(rows)}
   {teams_html(e, r)}
