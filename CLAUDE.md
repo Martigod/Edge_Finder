@@ -38,6 +38,8 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - app.py            Streamlit UI in Bulgarian (python -m streamlit run app.py -> localhost:8501): one "Обнови" button
                     (download+features+scan+tracker); tabs Мачове (match cards: verdict, chances, need/best odds,
                     form dots, plain-words "why") / История / Как работи. Own design, NOT a copy of the Statz app
+- calibration.py    tested chance for home/draw/away/over/under 2.5: logistic curve market chance -> real chance,
+                    walk-forward by season (2324-2627), bets where edge >= 3% at Max odds -> data/calibration.json (app)
 - totals.py         over/under 2.5 rules (written 2026-12-01 before results), same train/test as situations.py
 - team_names_bg.py  Bulgarian club names, display only (app.py); data/APIs keep football-data names
 - injuries.py       API-Football (free: seasons 2022-2024 only, key in api_football_key.txt): injuries vs market;
@@ -64,6 +66,12 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
   Odds API calls) -> shown in app as fold-out STATISTICS per match, explicitly not as bets: both teams last 10
   + "В този мач (очаквано)" (attack vs other defence averaged; over 2.5 / BTTS chance by Poisson).
 - tracker.py tested with a simulated scan as of 27.11 (6 picks, 4 won, CLV -2%): too few to mean anything.
+
+- calibration.py (2026-12-04): NO market passes. home 1205 bets ROI -10.1% (+/-4.1), draw -0.6% (+/-6.4),
+  away +2.7% (+/-4.3), over -1.9% (87 bets), under +12% (42 bets, noise). 'Edge' at Max odds outside the rules is
+  mostly bookmaker outliers. App shows these as '✗ няма предимство' with edge struck through.
+- BTTS/corners/cards/shots/fouls can NOT be tested: no historical odds in free data. Odds API per-event markets
+  (btts, alternate_totals_corners/cards) cost ~1 credit per market per match and have no history; shots/fouls: no odds anywhere free.
 
 ## Known limits
 - Free CSVs have no possession, no BTTS odds, no odds for cards/corners/player props.
