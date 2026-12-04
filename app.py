@@ -398,7 +398,7 @@ def total_rows(group, label, prefix, x, lam):
         out.append(dict(group=group, name=f"{label} {name} {point:g}", odds=odds,
                         book=x[f"{prefix}_book_{side}"] if isinstance(x[f"{prefix}_book_{side}"], str) else "",
                         mkt=mkt, ours=ours, edge=ours * odds + push - 1 if pd.notna(odds) else np.nan,
-                        status="untested", expected=None))
+                        status="untested", code=f"{prefix}_{side}", line=point))
     return out
 
 
@@ -418,14 +418,16 @@ def market_rows(r, f, e, x=None):
             odds = r["odds_max"]
             rows.append(dict(group="Краен изход", name=name, odds=odds, book=r.get("best_book", ""),
                              mkt=r["mkt"], ours=r["p_est"], edge=r["p_est"] * odds - 1 if pd.notna(odds) else np.nan,
-                             status="tested", need=r["min_odds"]))
+                             status="tested", need=r["min_odds"], code=side))
         else:
             key = {"H": "home", "D": "draw", "A": "away"}[side]
-            rows.append(tested_row("Краен изход", name, key, g(f"Max{side}"), book(f"MaxBook{side}"), p))
+            rows.append(tested_row("Краен изход", name, key, g(f"Max{side}"), book(f"MaxBook{side}"), p) | {"code": side})
 
     pou = fair([g("Avg>2.5"), g("Avg<2.5")])
-    rows.append(tested_row("Голове", "Над 2.5 гола", "over25", g("Max>2.5"), book("MaxBook>2.5"), pou[0]))
-    rows.append(tested_row("Голове", "Под 2.5 гола", "under25", g("Max<2.5"), book("MaxBook<2.5"), pou[1]))
+    rows.append(tested_row("Голове", "Над 2.5 гола", "over25", g("Max>2.5"), book("MaxBook>2.5"), pou[0])
+                | {"code": "goals_over", "line": 2.5})
+    rows.append(tested_row("Голове", "Под 2.5 гола", "under25", g("Max<2.5"), book("MaxBook<2.5"), pou[1])
+                | {"code": "goals_under", "line": 2.5})
     if x is not None and pd.notna(x.get("btts_max_yes", np.nan)):
         pb = fair([x["btts_avg_yes"], x["btts_avg_no"]])
         for side, name, ours, mkt in (("yes", "И двата отбелязват – да", e["btts"], pb[0]),
@@ -433,7 +435,8 @@ def market_rows(r, f, e, x=None):
             odds = x[f"btts_max_{side}"]
             rows.append(dict(group="Голове", name=name, odds=odds, mkt=mkt, ours=ours,
                              book=x[f"btts_book_{side}"] if isinstance(x[f"btts_book_{side}"], str) else "",
-                             edge=ours * odds - 1 if pd.notna(odds) else np.nan, status="untested"))
+                             edge=ours * odds - 1 if pd.notna(odds) else np.nan, status="untested",
+                             code=f"btts_{side}"))
     else:
         rows.append(dict(group="Голове", name="И двата отбора отбелязват", odds=np.nan, book="",
                          mkt=np.nan, ours=e["btts"], edge=np.nan, status="noodds"))
@@ -635,6 +638,83 @@ def card(r, m, e, rows, best):
 </div>""")
 
 
+def log_best_bets(picks, info):
+    """Saves each match's best bet (only with a positive edge) to the history; the first one seen is kept."""
+    rows = []
+    for i, r in picks.iterrows():
+        b = info[i][2]
+        if b is None or not (b["edge"] > 0) or "code" not in b:
+            continue
+        rows.append(dict(Date=r["Date"], HomeTeam=r["HomeTeam"], AwayTeam=r["AwayTeam"], League=r["League"],
+                         market=b["name"], code=b["code"], line=b.get("line", np.nan), odds=b["odds"],
+                         book=b["book"], ours=round(b["ours"], 4), mkt=round(b["mkt"], 4), edge=round(b["edge"], 4),
+                         status=b["status"]))
+    tracker.log_best(pd.DataFrame(rows))
+
+
+def best_result_text(r):
+    """Best-bet history row -> "✓ спечелен · Интер 2:1 Торино", "✗ загубен · …", "↺ върнат залог" or "⏳ предстои"."""
+    if pd.isna(r.get("result")):
+        return "⏳ предстои"
+    word = {1.0: "✓ спечелен", 0.0: "✗ загубен", 0.5: "↺ върнат залог"}[r["result"]]
+    return f"{word} · {bg(r['HomeTeam'])} {int(r['home_goals'])}:{int(r['away_goals'])} {bg(r['AwayTeam'])}"
+
+
+STATUS_WORD = {"tested": "✓ доказано", "failed": "✗ без предимство", "untested": "≈ груба оценка"}
+
+
+def best_history():
+    """History page part 1: how the app's best bets (any market) turned out."""
+    best = tracker.read_best()
+    if best.empty:
+        st.info("Още няма записани най-добри залози. Записват се сами, когато отвориш „Мачове“.")
+        return
+    for c in ["result", "profit", "home_goals", "away_goals"]:   # empty until the first match is played
+        best[c] = pd.to_numeric(best[c], errors="coerce") if c in best.columns else np.nan
+    done = best[best["result"].notna()]
+    wins = done["result"].map({1.0: 1.0, 0.0: 0.0, 0.5: np.nan}).dropna()
+    show_html(kpis_html([
+        ("Записани", len(best), f"изиграни {len(done)}"),
+        ("Спечелени", f"{wins.mean():.0%}" if len(wins) else "—", "без върнатите залози"),
+        ("Очаквахме", f"{done['ours'].mean():.0%}" if len(done) else "—", "средно по нашата оценка"),
+        ("Печалба", f"{done['profit'].sum():+.2f} ед." if len(done) else "—",
+         f"доходност {done['profit'].mean():+.1%}" if len(done) else "1 единица на залог")]))
+
+    if len(done):   # how each kind of estimate is doing - the point of logging them
+        g = done.groupby("status").agg(bets=("profit", "size"), won=("result", lambda x: (x == 1).mean()),
+                                       ours=("ours", "mean"), profit=("profit", "sum"), roi=("profit", "mean"))
+        st.markdown("**По вид оценка** – тук ще личи дали „грубата оценка“ наистина печели")
+        st.dataframe(pd.DataFrame({
+            "Оценка": g.index.map(lambda k: STATUS_WORD.get(k, k)), "Залози": g["bets"],
+            "Спечелени": g["won"] * 100, "Очаквахме": g["ours"] * 100,
+            "Печалба (ед.)": g["profit"], "Доходност": g["roi"] * 100}),
+            hide_index=True, width="stretch", column_config={
+                "Спечелени": st.column_config.NumberColumn(format="%.0f%%"),
+                "Очаквахме": st.column_config.NumberColumn(format="%.0f%%"),
+                "Печалба (ед.)": st.column_config.NumberColumn(format="%+.2f"),
+                "Доходност": st.column_config.NumberColumn(format="%+.1f%%")})
+
+    best = best.sort_values("Date", ascending=False)
+    st.dataframe(pd.DataFrame({
+        "Дата": best["Date"].map(bg_date),
+        " ": best["League"].map(league_logo_uri),
+        "  ": best["HomeTeam"].map(lambda t: logo_uri(logo_path(t))),
+        "Мач": best["HomeTeam"].map(bg) + " – " + best["AwayTeam"].map(bg),
+        "   ": best["AwayTeam"].map(lambda t: logo_uri(logo_path(t))),
+        "Залог": best["market"],
+        "Оценка": best["status"].map(lambda k: STATUS_WORD.get(k, k)),
+        "Коеф.": best["odds"], "Edge": best["edge"] * 100, "Шанс": best["ours"] * 100,
+        "Резултат": [best_result_text(r) for _, r in best.iterrows()],
+        "Печалба": best["profit"],
+    }), hide_index=True, width="stretch", column_config={
+        " ": st.column_config.ImageColumn(width=40), "  ": st.column_config.ImageColumn(width=40),
+        "   ": st.column_config.ImageColumn(width=40),
+        "Коеф.": st.column_config.NumberColumn(format="%.2f"),
+        "Edge": st.column_config.NumberColumn(format="%+.1f%%"),
+        "Шанс": st.column_config.NumberColumn(format="%.0f%%"),
+        "Печалба": st.column_config.NumberColumn(format="%+.2f", help="1 единица на залог при записания коефициент")})
+
+
 def kpis_html(items):
     tiles = "".join(f'<div class="kpi"><div class="l">{l}</div><div class="n num">{n}</div><div class="s">{s}</div></div>'
                     for l, n, s in items)
@@ -682,6 +762,7 @@ with tab_matches:
             picks["kind"] = [verdict(info[i][2])[0] for i in picks.index]
             picks["best_edge"] = [info[i][2]["edge"] if info[i][2] else -9 for i in picks.index]
             n_good, n_warn = int((picks["kind"] == "good").sum()), int((picks["kind"] == "warn").sum())
+            log_best_bets(picks, info)
             n_big = sum(any(pd.notna(x["edge"]) and x["edge"] >= BIG_EDGE for x in info[i][1]) for i in picks.index)
             show_html(kpis_html([("Със стойност", n_good, f"най-добрият залог има edge поне {MIN_EDGE:.0%}"),
                                  ("Близо до стойност", n_warn, f"най-добрият залог има edge между 0 и {MIN_EDGE:.0%}"),
@@ -710,62 +791,67 @@ with tab_matches:
 
 # ---------------------------------------------------------------- page 2: history
 with tab_history:
-    log = tracker.read_log()
-    played = log[log["won"].notna()] if "won" in log.columns else log.iloc[0:0]
-    if log.empty:
-        st.info("Още няма записани препоръки. Записват се сами при всяко обновяване.")
+    part = st.segmented_control("Покажи", ["Най-добри залози", "Победи по правилата"], default="Най-добри залози",
+                                key="history_part")
+    if part != "Победи по правилата":
+        best_history()
     else:
-        st.caption(f"{len(log)} препоръки досега, от тях изиграни {len(played)}. "
-                   "Резултатите се попълват при **Обнови данните** (football-data ги качва ден-два след мача).")
-        c1, c2, c3, c4 = st.columns(4)
-        if len(played):
-            bets = played[played["best_odds"] >= played["need"]].sort_values("Date", kind="stable")
-            profit = tracker.profit(bets["best_odds"].to_numpy(dtype=float), bets["won"].to_numpy())
-            clv = played["clv"].dropna()
-            c1.metric("Спечелени", f"{played['won'].mean():.0%}",
-                      f"{100 * (played['won'].mean() - played['ours'].mean()):+.0f} т. спрямо очакваното")
-            c2.metric("Очаквахме", f"{played['ours'].mean():.0%}")
-            c3.metric("Спрямо затварянето (CLV)", f"{clv.mean():+.1%}" if len(clv) else "—",
-                      help="Нашият коефициент спрямо затварящия. Над 0 средно = пазарът се движи към нас. "
-                           "Най-сигурният ранен знак за предимство (след ~50 препоръки).")
-            c4.metric("Печалба", f"{profit.sum():+.2f} ед.", f"{len(bets)} залога със стойност", delta_color="off")
-            if len(bets) >= 2:
-                curve = bets.assign(cum=np.cumsum(profit), n=range(1, len(bets) + 1), TeamBG=bets["Team"].map(bg))
-                base = alt.Chart(curve).encode(
-                    x=alt.X("n:Q", title="Залог №", axis=alt.Axis(tickMinStep=1, grid=False)),
-                    y=alt.Y("cum:Q", title="Печалба (единици)"))
-                line = base.mark_line(color=BLUE, strokeWidth=2, point=alt.OverlayMarkDef(size=64, color=BLUE))
-                hover = base.mark_point(size=400, opacity=0).encode(tooltip=[
-                    alt.Tooltip("Date:T", title="Дата", format="%d.%m.%Y"), alt.Tooltip("TeamBG:N", title="Отбор"),
-                    alt.Tooltip("best_odds:Q", title="Коефициент", format=".2f"),
-                    alt.Tooltip("cum:Q", title="Печалба общо", format="+.2f")])
-                zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=GREY, strokeDash=[4, 4]).encode(y="y:Q")
-                st.markdown("**Печалба във времето** (1 единица на залог)")
-                st.altair_chart(zero + line + hover, width="stretch")
+        log = tracker.read_log()
+        played = log[log["won"].notna()] if "won" in log.columns else log.iloc[0:0]
+        if log.empty:
+            st.info("Още няма записани препоръки. Записват се сами при всяко обновяване.")
         else:
-            st.info("Още няма изиграни препоръки.")
+            st.caption(f"{len(log)} препоръки досега, от тях изиграни {len(played)}. "
+                       "Резултатите се попълват при **Обнови данните** (football-data ги качва ден-два след мача).")
+            c1, c2, c3, c4 = st.columns(4)
+            if len(played):
+                bets = played[played["best_odds"] >= played["need"]].sort_values("Date", kind="stable")
+                profit = tracker.profit(bets["best_odds"].to_numpy(dtype=float), bets["won"].to_numpy())
+                clv = played["clv"].dropna()
+                c1.metric("Спечелени", f"{played['won'].mean():.0%}",
+                          f"{100 * (played['won'].mean() - played['ours'].mean()):+.0f} т. спрямо очакваното")
+                c2.metric("Очаквахме", f"{played['ours'].mean():.0%}")
+                c3.metric("Спрямо затварянето (CLV)", f"{clv.mean():+.1%}" if len(clv) else "—",
+                          help="Нашият коефициент спрямо затварящия. Над 0 средно = пазарът се движи към нас. "
+                               "Най-сигурният ранен знак за предимство (след ~50 препоръки).")
+                c4.metric("Печалба", f"{profit.sum():+.2f} ед.", f"{len(bets)} залога със стойност", delta_color="off")
+                if len(bets) >= 2:
+                    curve = bets.assign(cum=np.cumsum(profit), n=range(1, len(bets) + 1), TeamBG=bets["Team"].map(bg))
+                    base = alt.Chart(curve).encode(
+                        x=alt.X("n:Q", title="Залог №", axis=alt.Axis(tickMinStep=1, grid=False)),
+                        y=alt.Y("cum:Q", title="Печалба (единици)"))
+                    line = base.mark_line(color=BLUE, strokeWidth=2, point=alt.OverlayMarkDef(size=64, color=BLUE))
+                    hover = base.mark_point(size=400, opacity=0).encode(tooltip=[
+                        alt.Tooltip("Date:T", title="Дата", format="%d.%m.%Y"), alt.Tooltip("TeamBG:N", title="Отбор"),
+                        alt.Tooltip("best_odds:Q", title="Коефициент", format=".2f"),
+                        alt.Tooltip("cum:Q", title="Печалба общо", format="+.2f")])
+                    zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=GREY, strokeDash=[4, 4]).encode(y="y:Q")
+                    st.markdown("**Печалба във времето** (1 единица на залог)")
+                    st.altair_chart(zero + line + hover, width="stretch")
+            else:
+                st.info("Още няма изиграни препоръки.")
 
-        result = [result_text(r) for _, r in log.iterrows()]
-        st.dataframe(pd.DataFrame({
-            "Дата": log["Date"].map(bg_date),
-            " ": log["League"].map(league_logo_uri),
-            "Лига": log["League"].map(lambda c: LEAGUES[c][0] if c in LEAGUES else c),
-            "  ": log["Team"].map(lambda t: logo_uri(logo_path(t))),
-            "Залог": log["Team"].map(bg),
-            "Мач": log["HomeTeam"].map(bg) + " – " + log["AwayTeam"].map(bg),
-            "Резултат": result,
-            "Трябваше": log["need"],
-            "Най-добър": log["best_odds"],
-            "Стойност": np.where(log["best_odds"] >= log["need"], "✓", "—"),
-            "Спрямо затварянето": log["clv"] * 100 if "clv" in log else np.nan,
-        }).iloc[::-1], hide_index=True, width="stretch", column_config={
-            " ": st.column_config.ImageColumn(width=40),
-            "  ": st.column_config.ImageColumn(width=40),
-            "Трябваше": st.column_config.NumberColumn(format="%.2f"),
-            "Най-добър": st.column_config.NumberColumn(format="%.2f"),
-            "Спрямо затварянето": st.column_config.NumberColumn(
-                format="%+.1f%%", help="Нашият коефициент спрямо този точно преди мача (CLV). Над 0 = пазарът се е движил към нас."),
-        })
+            result = [result_text(r) for _, r in log.iterrows()]
+            st.dataframe(pd.DataFrame({
+                "Дата": log["Date"].map(bg_date),
+                " ": log["League"].map(league_logo_uri),
+                "Лига": log["League"].map(lambda c: LEAGUES[c][0] if c in LEAGUES else c),
+                "  ": log["Team"].map(lambda t: logo_uri(logo_path(t))),
+                "Залог": log["Team"].map(bg),
+                "Мач": log["HomeTeam"].map(bg) + " – " + log["AwayTeam"].map(bg),
+                "Резултат": result,
+                "Трябваше": log["need"],
+                "Най-добър": log["best_odds"],
+                "Стойност": np.where(log["best_odds"] >= log["need"], "✓", "—"),
+                "Спрямо затварянето": log["clv"] * 100 if "clv" in log else np.nan,
+            }).iloc[::-1], hide_index=True, width="stretch", column_config={
+                " ": st.column_config.ImageColumn(width=40),
+                "  ": st.column_config.ImageColumn(width=40),
+                "Трябваше": st.column_config.NumberColumn(format="%.2f"),
+                "Най-добър": st.column_config.NumberColumn(format="%.2f"),
+                "Спрямо затварянето": st.column_config.NumberColumn(
+                    format="%+.1f%%", help="Нашият коефициент спрямо този точно преди мача (CLV). Над 0 = пазарът се е движил към нас."),
+            })
 
 # ---------------------------------------------------------------- page 3: how it works
 with tab_how:
