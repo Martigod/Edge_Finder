@@ -25,6 +25,7 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
                     (Avg/Max over bookmakers, B365*, PS* = Pinnacle, Betano* if listed). Key in odds_api_key.txt or
                     env ODDS_API_KEY. Team names: TEAM_NAMES dict + automatic matching; unknown names are printed.
                     scanner.py uses it when a key exists, else football-data fixtures.csv.
+- tune.py          chooses model settings on 2526 (walk-forward), checks on 2627
 - backtest.py       walk-forward (14-day blocks) vs Pinnacle; log loss, Brier, calibration, disagreements, simulated bets
 
 ## Status
@@ -57,11 +58,15 @@ works in VS Code. Wants readable, commented, simple code. No bookmaker account, 
   plus "(NL)" via EXCLUDED_COUNTRIES in odds_api.py (user's choice).
   Re-run: only Barcelona-Ath Madrid (1xBet 1.47 vs need 1.43) and Bournemouth-Hull (1xBet 1.44/1.42) still qualify.
 
+- tune.py (2026-11-30): grid over LOGIT_C, GBM settings, GBM_WEIGHT. Best on 2526 beat current by only ~0.001
+  (within noise); on 2627 the chosen 1X2 settings were WORSE (-0.004 +/- 0.002). Kept current settings.
+  Conclusion: settings are not the bottleneck; the model ~= market. Edge must come from new information.
+
 ## Known limits
 - Free CSVs have no xG, no possession, no BTTS odds, no odds for fouls/offsides/cards/player props.
 - bet365 pre-match odds stand in for Betano in the backtest (no Betano history).
 - Only ~600 matches per season: ROI is mostly noise, judge by +/- error, calibration and "EV by Pinnacle".
-- Model hyperparameters were chosen on synthetic data only; retune on real data without peeking at the test period.
+- Model hyperparameters: checked on real data with tune.py (2026-11-30); current values kept.
 
 ## Next steps (in order)
 1. Run backtest.py on real data, review the report, fix the model where it disagrees with Pinnacle.

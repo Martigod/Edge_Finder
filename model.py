@@ -51,14 +51,17 @@ class MarketModel:
         probs = model.predict_proba(new_rows)   # one column per class
     """
 
-    def __init__(self, market):
+    def __init__(self, market, logit_c=None, gbm_weight=None, gbm_settings=None):
+        """The optional arguments override the settings above (used by tune.py to try other values)."""
         self.target, self.key_cols = MARKETS[market]
+        self.gbm_weight = GBM_WEIGHT if gbm_weight is None else gbm_weight
         self.logit = make_pipeline(
             SimpleImputer(strategy="median"),   # fills missing values (e.g. no shot stats yet)
             StandardScaler(),
-            LogisticRegression(C=LOGIT_C, max_iter=2000),
+            LogisticRegression(C=LOGIT_C if logit_c is None else logit_c, max_iter=2000),
         )
-        self.gbm = HistGradientBoostingClassifier(**GBM_SETTINGS)  # handles missing values itself
+        # handles missing values itself
+        self.gbm = HistGradientBoostingClassifier(**(gbm_settings or GBM_SETTINGS))
         self.all_cols = None
 
     def fit(self, df):
@@ -68,10 +71,13 @@ class MarketModel:
         self.gbm.fit(df[self.all_cols], y)
         return self
 
+    def predict_parts(self, df):
+        """The two predictors separately: (logistic regression, gradient boosting)."""
+        return self.logit.predict_proba(df[self.key_cols]), self.gbm.predict_proba(df[self.all_cols])
+
     def predict_proba(self, df):
-        p_logit = self.logit.predict_proba(df[self.key_cols])
-        p_gbm = self.gbm.predict_proba(df[self.all_cols])
-        p = (1 - GBM_WEIGHT) * p_logit + GBM_WEIGHT * p_gbm
+        p_logit, p_gbm = self.predict_parts(df)
+        p = (1 - self.gbm_weight) * p_logit + self.gbm_weight * p_gbm
         return p / p.sum(axis=1, keepdims=True)
 
 
