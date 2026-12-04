@@ -23,6 +23,11 @@ from situations import RULE_NAMES_BG
 LOG_FILE = DATA_DIR / "picks_log.csv"
 KEY = ["Date", "HomeTeam", "AwayTeam", "Team"]
 
+# The app's "Най-добър залог" per match (any market: 1X2, goals, BTTS, corners, cards), logged by app.py.
+# One row per match: the FIRST best bet seen (= when you could have bet) is kept.
+BEST_LOG_FILE = DATA_DIR / "best_bets_log.csv"
+BEST_KEY = ["Date", "HomeTeam", "AwayTeam"]
+
 
 def read_log():
     if not LOG_FILE.exists():
@@ -56,6 +61,68 @@ def log_picks(picks):
     log = log.sort_values(["Date", "League", "HomeTeam"])
     log.to_csv(LOG_FILE, index=False, encoding="utf-8-sig")
     return n_new, n_seen
+
+
+def log_best(best):
+    """Adds new best bets (DataFrame with BEST_KEY + market columns) to BEST_LOG_FILE. Returns how many were new."""
+    if best.empty:
+        return 0
+    best = best.assign(Date=pd.to_datetime(best["Date"]).dt.normalize(), first_seen=pd.Timestamp.now().floor("min"))
+    if BEST_LOG_FILE.exists():
+        old = pd.read_csv(BEST_LOG_FILE, parse_dates=["Date", "first_seen"], encoding="utf-8-sig")
+        known = set(zip(old["Date"], old["HomeTeam"], old["AwayTeam"]))
+        new = best[[k not in known for k in zip(best["Date"], best["HomeTeam"], best["AwayTeam"])]]
+        log = pd.concat([old, new], ignore_index=True)
+    else:
+        new, log = best, best
+    log.sort_values(["Date", "League", "HomeTeam"]).to_csv(BEST_LOG_FILE, index=False, encoding="utf-8-sig")
+    return len(new)
+
+
+def bet_result(code, line, x):
+    """Result of one bet from a played match x: 1 = won, 0 = lost, 0.5 = stake back (whole line hit exactly),
+    NaN = the numbers needed are missing. Cards = yellow + red cards of both teams."""
+    hg, ag = x["FTHG"], x["FTAG"]
+    totals = {"goals": hg + ag, "corners": x.get("HC", np.nan) + x.get("AC", np.nan),
+              "cards": x.get("HY", np.nan) + x.get("AY", np.nan) + x.get("HR", np.nan) + x.get("AR", np.nan)}
+    if code in ("H", "D", "A"):
+        return float({"H": hg > ag, "D": hg == ag, "A": hg < ag}[code])
+    if code in ("btts_yes", "btts_no"):
+        both = hg > 0 and ag > 0
+        return float(both if code == "btts_yes" else not both)
+    kind, side = code.rsplit("_", 1)
+    total = totals.get(kind, np.nan)
+    if pd.isna(total) or pd.isna(line):
+        return np.nan
+    if total == line:
+        return 0.5
+    return float(total > line if side == "over" else total < line)
+
+
+def settle_best(log):
+    """Fills result, score and profit (1 unit at the logged odds) for played matches."""
+    m = pd.read_csv(MATCHES_FILE, parse_dates=["Date"], low_memory=False)
+    for c in ["result", "home_goals", "away_goals", "profit"]:
+        log[c] = np.nan
+    for i, r in log.iterrows():
+        g = m[(m["HomeTeam"] == r["HomeTeam"]) & (m["AwayTeam"] == r["AwayTeam"])
+              & ((m["Date"] - r["Date"]).abs() <= pd.Timedelta(days=1))]
+        if g.empty or pd.isna(g.iloc[0]["FTHG"]):
+            continue
+        x = g.iloc[0]
+        res = bet_result(r["code"], r.get("line", np.nan), x)
+        log.at[i, "home_goals"], log.at[i, "away_goals"] = x["FTHG"], x["FTAG"]
+        log.at[i, "result"] = res
+        if pd.notna(res):
+            # won: odds - 1, lost: -1, stake back: 0
+            log.at[i, "profit"] = r["odds"] - 1 if res == 1 else -1.0 if res == 0 else 0.0
+    return log
+
+
+def read_best():
+    if not BEST_LOG_FILE.exists():
+        return pd.DataFrame()
+    return pd.read_csv(BEST_LOG_FILE, parse_dates=["Date", "first_seen"], encoding="utf-8-sig")
 
 
 def settle(log):
@@ -112,6 +179,13 @@ def main():
         return
     log = settle(log)
     log.to_csv(LOG_FILE, index=False, encoding="utf-8-sig")
+    best = read_best()
+    if not best.empty:
+        best = settle_best(best)
+        best.to_csv(BEST_LOG_FILE, index=False, encoding="utf-8-sig")
+        done = best[best["profit"].notna()]
+        print(f"Най-добри залози (от приложението): {len(best)} записани, {len(done)} изиграни"
+              + (f", печалба {done['profit'].sum():+.2f} ед." if len(done) else ""))
 
     value_best = log[log["best_odds"] >= log["need"]]
 

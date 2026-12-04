@@ -45,6 +45,9 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - team_logos.py     club logos (API-Football ids from injury files + name search, 10 req/min) -> data/logos/teams/
                     (run again when a new club appears); league logos -> data/logos/ (app.py downloads them)
 - team_names_bg.py  Bulgarian club names, display only (app.py); data/APIs keep football-data names
+- best bets log: app.py saves each match's 'Най-добър залог' (edge > 0, any market, first seen kept) to
+                    data/best_bets_log.csv via tracker.log_best; tracker.py settles it (1X2, goals, BTTS, corners,
+                    cards = yellow + red; whole line hit = stake back). History tab: 'Най-добри залози' / 'Победи по правилата'
 - injuries.py       API-Football (free: seasons 2022-2024 only, key in api_football_key.txt): injuries vs market;
                     player stats download for starters (resumable, page<=3, 100 req/day)
 
