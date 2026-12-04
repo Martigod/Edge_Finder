@@ -22,10 +22,11 @@ import numpy as np
 import pandas as pd
 import requests
 
-from config import LEAGUES, MATCHES_FILE
+from config import DATA_DIR, LEAGUES, MATCHES_FILE
 
 API_URL = "https://api.the-odds-api.com/v4/sports/{sport}/odds"
 KEY_FILE = Path("odds_api_key.txt")
+CREDITS_FILE = DATA_DIR / "odds_api_credits.txt"   # credits left after the last scan (shown in app.py)
 DAYS_AHEAD = 10          # only matches in the next 10 days
 LOCAL_TZ = "Europe/Sofia"
 
@@ -187,6 +188,7 @@ def fetch_fixtures(key=None):
         rows += event_rows(response.json(), league, make_name_matcher(known), unknown)
 
     print(f"The Odds API: {len(rows)} upcoming matches, credits left this month: {remaining}")
+    CREDITS_FILE.write_text(str(remaining), encoding="utf-8")
     if unknown:
         print("Unknown team names (matches skipped) - add them to TEAM_NAMES in odds_api.py:")
         for name in sorted(unknown):

@@ -34,6 +34,9 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
                     need = 1/(ours - MIN_EDGE), best odds + bookmaker; logs picks via tracker.py
 - tracker.py        data/picks_log.csv (first-seen odds kept); python tracker.py settles from matches.csv:
                     won vs expected, ROI at best odds, CLV = avg odds at scan / closing avg (AvgCH/AvgCA) - 1
+- app.py            Streamlit UI in Bulgarian (python -m streamlit run app.py -> localhost:8501): one "Обнови" button
+                    (download+features+scan+tracker); tabs Мачове (match cards: verdict, chances, need/best odds,
+                    form dots, plain-words "why") / История / Как работи. Own design, NOT a copy of the Statz app
 - injuries.py       API-Football (free: seasons 2022-2024 only, key in api_football_key.txt): injuries vs market;
                     player stats download for starters (resumable, page<=3, 100 req/day)
 
@@ -62,7 +65,7 @@ GitHub: https://github.com/Martigod/Edge_Finder (public, by the user's choice). 
 - No leak-test file in the repo; leak check is run ad hoc (build features with/without later matches, compare).
 
 ## Next steps
-1. UI for the scanner/tracker (in progress).
+1. UI: app.py card redesign (2026-12-01), tested headless with streamlit AppTest; user has not reviewed it yet.
 2. Collect real picks with tracker.py; judge by CLV after ~50 picks.
 3. xG from Understat when it is back; finish the injuries starters check.
 
