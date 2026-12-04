@@ -107,7 +107,8 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 /* best bet panel */
 .best {{border-left:1px solid var(--line); padding:14px 18px; background:var(--panel2);}}
 .best .lbl {{color:var(--muted); font-size:.72rem; font-weight:600; text-transform:uppercase; letter-spacing:.05em;}}
-.best .bet {{font-size:1.05rem; font-weight:600; margin:4px 0 10px;}}
+.best .bet {{font-size:1.05rem; font-weight:600; margin:4px 0 10px; display:flex; align-items:center; gap:8px;
+            flex-wrap:wrap;}}
 .best .grid {{display:grid; grid-template-columns:repeat(3,1fr); gap:8px;}}
 .best .k {{color:var(--muted); font-size:.72rem;}}
 .best .v {{font-size:1.2rem; font-weight:700;}}
@@ -124,16 +125,25 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 .form {{display:inline-flex; gap:4px;}}
 .dot {{width:20px; height:20px; border-radius:5px; font-size:.66rem; font-weight:700; color:#fff;
        display:inline-flex; align-items:center; justify-content:center; position:relative; cursor:pointer; outline:none;}}
-.dot .tip {{display:none; position:absolute; bottom:26px; left:50%; transform:translateX(-50%); z-index:10;
-            white-space:nowrap; padding:5px 9px; border-radius:7px; font-weight:600; font-size:.76rem;
+.fi {{display:inline-flex; flex-direction:column; align-items:center; gap:4px; position:relative; cursor:pointer;
+       outline:none; border-radius:6px; padding:2px;}}
+.fi .fl {{width:18px; height:18px; object-fit:contain; background:#fff; border-radius:50%; padding:1px;}}
+.fi:focus {{box-shadow:0 0 0 2px var(--blue);}}
+.fi .tip {{display:none; position:absolute; bottom:48px; left:50%; transform:translateX(-50%); z-index:10;
+            white-space:nowrap; width:max-content; align-items:center; gap:6px;
+            padding:5px 9px; border-radius:7px; font-weight:600; font-size:.76rem;
             background:#e6e9f0; color:#0b0f19; box-shadow:0 4px 14px rgba(0,0,0,.4);}}
-.dot:focus .tip, .dot:hover .tip {{display:block;}}
-.dot:focus {{box-shadow:0 0 0 2px var(--blue);}}
+.fi:focus .tip, .fi:hover .tip {{display:flex;}}
+.tip .tlg {{width:18px; height:18px; object-fit:contain; background:#fff; border-radius:50%;}}
 
 .big {{display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:10px 18px; font-size:.86rem;
         border-top:1px solid var(--line); background:linear-gradient(90deg,rgba(251,179,21,.16),rgba(251,179,21,.03));
         border-left:3px solid var(--warn);}}
 .big .bl {{font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#fcd34d;}}
+.best .mn {{display:inline-flex; align-items:center; gap:6px;}}
+.best .ml {{width:24px; height:24px; object-fit:contain; background:#fff; border-radius:50%; padding:2px;}}
+.big .mn {{display:inline-flex; align-items:center; gap:6px; color:var(--text);}}
+.big .ml {{width:22px; height:22px; object-fit:contain; background:#fff; border-radius:50%; padding:2px;}}
 .big .be {{font-weight:700; color:#fcd34d; font-size:1rem;}}
 .big span {{color:#c3c9d6;}}
 .league {{display:inline-flex; align-items:center; gap:8px; color:var(--text); font-weight:600;}}
@@ -157,6 +167,9 @@ details.fold summary .c {{color:var(--muted); font-weight:500; margin-left:auto;
           text-align:right; padding:8px 12px; border-bottom:1px solid var(--line); background:var(--panel2);}}
 .tbl td {{text-align:right; padding:9px 12px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums;}}
 .tbl th:first-child, .tbl td:first-child {{text-align:left; padding-left:18px;}}
+.tbl .mn {{display:inline-flex; align-items:center; gap:6px;}}
+.tbl th .mn {{text-transform:none; letter-spacing:0; color:var(--text); font-weight:600; font-size:.8rem;}}
+.tbl .ml {{width:20px; height:20px; object-fit:contain; background:#fff; border-radius:50%; padding:2px;}}
 .tbl tr:last-child td {{border-bottom:none;}}
 .tbl tr.top td {{background:rgba(59,130,246,.08);}}
 .tbl td.good {{color:var(--good); font-weight:600;}} .tbl td.warn {{color:var(--warn); font-weight:600;}}
@@ -295,24 +308,30 @@ def league_html(code):
 
 
 def last_games(m, team, before, n=5):
-    """The team's last n games before a date: list of (letter, match text), oldest first.
-    The match text is written like the real match, home team first: "Arsenal 2:1 Chelsea"."""
+    """The team's last n games before a date, oldest first: list of (letter, home, away, home goals, away goals,
+    opponent). Written like the real match, home team first."""
     g = m[((m["HomeTeam"] == team) | (m["AwayTeam"] == team)) & (m["Date"] < before)].tail(n)
     out = []
     for r in g.itertuples():
         home = r.HomeTeam == team
         gf, ga = (r.FTHG, r.FTAG) if home else (r.FTAG, r.FTHG)
         letter = "П" if gf > ga else "Р" if gf == ga else "З"   # победа / равен / загуба
-        out.append((letter, f"{bg(r.HomeTeam)} {int(r.FTHG)}:{int(r.FTAG)} {bg(r.AwayTeam)}"))
+        out.append((letter, r.HomeTeam, r.AwayTeam, int(r.FTHG), int(r.FTAG), r.AwayTeam if home else r.HomeTeam))
     return out
 
 
 def form_html(games):
-    """Coloured squares П/Р/З. tabindex makes a square clickable: clicking it shows the match in a bubble."""
+    """Opponent's logo above a coloured square П/Р/З. tabindex makes it clickable: clicking (or hovering)
+    shows the match with both logos and the score in a bubble."""
     colour = {"П": GOOD, "Р": "#4b5568", "З": BAD}
-    dots = "".join(f'<span class="dot" tabindex="0" style="background:{colour[l]}">{l}'
-                   f'<span class="tip">{html.escape(text)}</span></span>' for l, text in games)
-    return f'<span class="form">{dots}</span>'
+    small = lambda t, cls: team_logo(t).replace('class="tl"', f'class="{cls}"')
+    items = ""
+    for letter, home, away, hg, ag, opp in games:
+        tip = (f'<span class="tip">{small(home, "tlg")}<span>{html.escape(bg(home))}</span><b>{hg}:{ag}</b>'
+               f'<span>{html.escape(bg(away))}</span>{small(away, "tlg")}</span>')
+        items += (f'<span class="fi" tabindex="0">{small(opp, "fl")}'
+                  f'<span class="dot" style="background:{colour[letter]}">{letter}</span>{tip}</span>')
+    return f'<span class="form">{items}</span>'
 
 
 # ---------------------------------------------------------------- numbers for one match
@@ -422,6 +441,8 @@ def market_rows(r, f, e, x=None):
         else:
             key = {"H": "home", "D": "draw", "A": "away"}[side]
             rows.append(tested_row("Краен изход", name, key, g(f"Max{side}"), book(f"MaxBook{side}"), p) | {"code": side})
+        # logos in the markets table: the winning team, or both teams for a draw
+        rows[-1]["logos"] = {"H": [home], "D": [home, away], "A": [away]}[side]
 
     pou = fair([g("Avg>2.5"), g("Avg<2.5")])
     rows.append(tested_row("Голове", "Над 2.5 гола", "over25", g("Max>2.5"), book("MaxBook>2.5"), pou[0])
@@ -480,7 +501,8 @@ def markets_html(rows):
         else:
             edge = "<td>—</td>"
         cls = ' class="top"' if x.get("mark") else ""
-        body += (f'<tr{cls} title="{html.escape(tip)}"><td>{html.escape(x["name"])}</td><td>{odds}</td>'
+        logos = "".join(team_logo(t).replace('class="tl"', 'class="ml"') for t in x.get("logos", []))
+        body += (f'<tr{cls} title="{html.escape(tip)}"><td><span class="mn">{logos}{html.escape(x["name"])}</span></td><td>{odds}</td>'
                  f'<td>{num(x["mkt"], ".0%")}</td><td>{ours}</td>{edge}<td>{tag}</td></tr>')
     n_odds = sum(pd.notna(x["odds"]) for x in rows)
     return (f'<details class="fold"><summary>Всички пазари<span class="c">{len(rows)} пазара · '
@@ -509,8 +531,9 @@ def teams_html(e, r):
              f"{e['corners']:.1f}"),
             ("Картони (жълти + червени)", f"{h['cards']:.1f}", f"{a['cards']:.1f}", f"{e['cards']:.1f}"),
             ("Направени фалове", f"{h['fouls']:.1f}", f"{a['fouls']:.1f}", f"{e['fouls']:.0f}")]
-    head = (f"<tr><th>Средно на мач</th><th>{html.escape(bg(r['HomeTeam']))}</th>"
-            f"<th>{html.escape(bg(r['AwayTeam']))}</th><th>В този мач</th></tr>")
+    th = lambda t: (f'<th><span class="mn">{team_logo(t).replace('class="tl"', 'class="ml"')}'
+                    f'{html.escape(bg(t))}</span></th>')
+    head = (f"<tr><th>Средно на мач</th>{th(r['HomeTeam'])}{th(r['AwayTeam'])}<th>В този мач</th></tr>")
     body = "".join(f"<tr><td>{k}</td><td>{x}</td><td>{y}</td><td><b>{z}</b></td></tr>" for k, x, y, z in rows)
     return (f'<details class="fold"><summary>Статистика<span class="c">последни {STAT_GAMES} мача на двата отбора'
             f'</span></summary><table class="tbl">{head}{body}</table>'
@@ -546,11 +569,12 @@ def biggest_edge(rows, best):
     return top if top["edge"] >= BIG_EDGE and (best is None or top["name"] != best["name"]) else None
 
 
-def big_html(x):
-    """Eye-catching strip: the market with a huge edge."""
+def big_html(x, home, away):
+    """Eye-catching strip: the market with a huge edge. Logos: the team of a win bet, else both teams."""
     tag, _ = STATUS[x["status"]]
+    logos = "".join(team_logo(t).replace('class="tl"', 'class="ml"') for t in x.get("logos") or [home, away])
     book = f' · {html.escape(x["book"])}' if x["book"] else ""
-    return (f'<div class="big"><span class="bl">🔥 Най-голям edge</span><b>{html.escape(x["name"])}</b>'
+    return (f'<div class="big"><span class="bl">🔥 Най-голям edge</span><span class="mn">{logos}<b>{html.escape(x["name"])}</b></span>'
             f'<span class="be">{x["edge"]:+.1%}</span><span>коеф. {num(x["odds"], ".2f")}{book}</span>'
             f'<span>шанс {x["ours"]:.0%}</span>{tag}</div>')
 
@@ -580,11 +604,12 @@ def why_text(r):
             f"затова нашата оценка е с {extra * 100:.0f} т. по-висока.")
 
 
-def best_html(x):
+def best_html(x, home, away):
     """The panel with the best bet: the market with the highest edge, with its label (доказано / груба оценка...)."""
     edge = x["edge"]
     edge_txt = f'<div class="v {edge_class(edge)}">{edge:+.1%}</div>' if pd.notna(edge) else '<div class="v">—</div>'
     tag, tip = STATUS[x["status"]]
+    logos = "".join(team_logo(t).replace('class="tl"', 'class="ml"') for t in x.get("logos") or [home, away])
     bars = "".join(f'<div class="r"><span>{lbl}</span><div class="t"><div style="width:{p * 100:.0f}%;'
                    f'background:{c}"></div></div><span class="p">{p:.0%}</span></div>'
                    for lbl, p, c in (("Пазарът", x["mkt"], GREY), ("Наша оценка", x["ours"], BLUE)))
@@ -592,7 +617,7 @@ def best_html(x):
     return f"""
 <div class="best">
   <div class="lbl">Най-добър залог · най-вероятен с положителен edge</div>
-  <div class="bet">{html.escape(x['name'])} <span title="{html.escape(x.get('test', tip))}">{tag}</span></div>
+  <div class="bet"><span class="mn">{logos}{html.escape(x['name'])}</span> <span title="{html.escape(x.get('test', tip))}">{tag}</span></div>
   <div class="grid">
     <div><div class="k">Edge</div>{edge_txt}</div>
     <div><div class="k">Коеф. сега</div><div class="v num">{num(x['odds'], '.2f')}</div></div>
@@ -629,9 +654,9 @@ def card(r, m, e, rows, best):
   <div class="mc-head">{league_html(r["League"])}<span class="pill {kind}">{label}</span></div>
   <div class="mc-body">
     <div class="fixture">{team(home)}<div class="ko"><b>{time}</b>{bg_date(r['Date'], weekday=True)}</div>{team(away)}</div>
-    {best_html(best) if best else '<div class="best"><div class="lbl">Няма коефициенти</div></div>'}
+    {best_html(best, home, away) if best else '<div class="best"><div class="lbl">Няма коефициенти</div></div>'}
   </div>
-  {big_html(big) if big else ""}
+  {big_html(big, home, away) if big else ""}
   <div class="why">{why_text(r)}</div>
   {markets_html(rows)}
   {teams_html(e, r)}
