@@ -15,6 +15,7 @@ Edge is shown ONLY for markets where our estimate was tested on past seasons (th
 Other markets show their odds and expected numbers, marked "непроверено" / "няма коефициенти".
 Colours/theme: .streamlit/config.toml (dark) + the CSS below.
 """
+import base64
 import contextlib
 import html
 import json
@@ -22,6 +23,8 @@ import io
 from datetime import datetime
 
 import altair as alt
+from PIL import Image
+import requests
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -33,13 +36,16 @@ import scanner
 import situations
 from situations import RULE_NAMES_BG
 import tracker
-from config import MATCHES_FILE, MIN_EDGE
+from team_logos import logo_path
+from config import DATA_DIR, MATCHES_FILE, MIN_EDGE
 from odds_api import CREDITS_FILE, get_key
 from team_names_bg import bg
 
-LEAGUES = {"E0": ("🏴", "Англия · Висша лига"), "SP1": ("🇪🇸", "Испания · Ла Лига"),
-           "D1": ("🇩🇪", "Германия · Бундеслига"), "I1": ("🇮🇹", "Италия · Серия А"),
-           "F1": ("🇫🇷", "Франция · Лига 1")}
+# league code -> (name, API-Football league id for the logo)
+LEAGUES = {"E0": ("Premier League", 39), "SP1": ("La Liga", 140), "D1": ("Bundesliga", 78),
+           "I1": ("Serie A", 135), "F1": ("Ligue 1", 61)}
+LOGO_URL = "https://media.api-sports.io/football/leagues/{id}.png"
+LOGO_DIR = DATA_DIR / "logos"     # downloaded once, then read from disk
 WEEKDAYS = ["понеделник", "вторник", "сряда", "четвъртък", "петък", "събота", "неделя"]
 MONTHS = ["януари", "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври",
           "ноември", "декември"]
@@ -91,6 +97,8 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 .mc-body {{display:grid; grid-template-columns:1.25fr 1fr; gap:0;}}
 .fixture {{padding:16px 18px; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px;}}
 .team {{text-align:center;}}
+.team .tl {{width:52px; height:52px; object-fit:contain; background:#fff; border-radius:50%; padding:7px;
+            margin-bottom:8px; box-shadow:0 0 0 1px var(--line);}}
 .team .nm {{font-weight:600; font-size:1.05rem; margin-bottom:8px;}}
 .team .nm.pick {{color:#93c5fd;}}
 .ko {{text-align:center; color:var(--muted); font-size:.78rem;}}
@@ -128,6 +136,11 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 .big .bl {{font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#fcd34d;}}
 .big .be {{font-weight:700; color:#fcd34d; font-size:1rem;}}
 .big span {{color:#c3c9d6;}}
+.league {{display:inline-flex; align-items:center; gap:8px; color:var(--text); font-weight:600;}}
+.league .lg {{width:24px; height:24px; object-fit:contain; background:#fff; border-radius:6px; padding:2px;}}
+.st-key-leagues button p {{display:flex; align-items:center; gap:7px;}}
+.st-key-leagues button p::before {{content:""; width:18px; height:18px; border-radius:4px; background:#fff center/14px
+                                   no-repeat;}}
 .why {{padding:12px 18px; border-top:1px solid var(--line); color:#c3c9d6; font-size:.86rem; line-height:1.5;}}
 
 /* fold-outs */
@@ -235,6 +248,50 @@ def load_extras():
         return {}
     ex = pd.read_csv(scanner.EXTRAS_FILE)
     return {(r["HomeTeam"], r["AwayTeam"]): r for _, r in ex.iterrows()}
+
+
+@st.cache_data
+@st.cache_data
+def logo_uri(path, size=96):
+    """Logo file -> small PNG as a data: URI (embedded in the page; small, so the page stays fast). None if missing."""
+    if not path.exists():
+        return None
+    img = Image.open(path).convert("RGBA")
+    img.thumbnail((size, size))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+
+
+def league_logo_uri(code):
+    """League logo (downloaded once to data/logos/) as a data: URI, or None."""
+    path = LOGO_DIR / f"{code}.png"
+    if not path.exists() and code in LEAGUES:
+        try:
+            response = requests.get(LOGO_URL.format(id=LEAGUES[code][1]), timeout=15)
+            response.raise_for_status()
+            LOGO_DIR.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(response.content)
+        except Exception:
+            return None
+    return logo_uri(path)
+
+
+def league_logo(code):
+    uri = league_logo_uri(code)
+    return f'<img class="lg" src="{uri}" alt="">' if uri else ""
+
+
+@st.cache_data
+def team_logo(team):
+    """Club logo as an embedded <img>, or "" if not downloaded yet (python team_logos.py)."""
+    uri = logo_uri(logo_path(team))
+    return f'<img class="tl" src="{uri}" alt="">' if uri else ""
+
+
+def league_html(code):
+    name = LEAGUES[code][0] if code in LEAGUES else code
+    return f'<span class="league">{league_logo(code) if code in LEAGUES else ""}{html.escape(name)}</span>'
 
 
 def last_games(m, team, before, n=5):
@@ -555,19 +612,18 @@ def match_markets(r, m, fixtures, extras):
 
 def card(r, m, e, rows, best):
     kind, label = verdict(best)
-    flag, league = LEAGUES.get(r["League"], ("", r["League"]))
     time = r["Time"] if isinstance(r.get("Time"), str) and r["Time"] else "—"
     home, away = r["HomeTeam"], r["AwayTeam"]
 
     def team(t):
         cls = "nm pick" if best and best["name"] == f"Победа {bg(t)}" else "nm"
-        return (f'<div class="team"><div class="{cls}">{html.escape(bg(t))}</div>'
+        return (f'<div class="team">{team_logo(t)}<div class="{cls}">{html.escape(bg(t))}</div>'
                 f'{form_html(last_games(m, t, r["Date"]))}</div>')
 
     big = biggest_edge(rows, best)
     show_html(f"""
 <div class="mc">
-  <div class="mc-head"><span>{flag} {league}</span><span class="pill {kind}">{label}</span></div>
+  <div class="mc-head">{league_html(r["League"])}<span class="pill {kind}">{label}</span></div>
   <div class="mc-body">
     <div class="fixture">{team(home)}<div class="ko"><b>{time}</b>{bg_date(r['Date'], weekday=True)}</div>{team(away)}</div>
     {best_html(best) if best else '<div class="best"><div class="lbl">Няма коефициенти</div></div>'}
@@ -635,7 +691,11 @@ with tab_matches:
             f1, f2 = st.columns([2, 3])
             show = f1.segmented_control("Покажи", ["Със стойност", "И близо", "Всички"], default="И близо")
             leagues = f2.pills("Лиги", list(LEAGUES), selection_mode="multi", default=list(LEAGUES),
-                               format_func=lambda c: f"{LEAGUES[c][0]} {LEAGUES[c][1].split(' · ')[0]}")
+                               format_func=lambda c: LEAGUES[c][0], key="leagues")
+            # a league logo in front of each button (CSS: the n-th button gets the n-th league's logo)
+            show_html("<style>" + "".join(
+                f'.st-key-leagues button:nth-of-type({n}) p::before {{background-image:url("{league_logo_uri(c)}");}}'
+                for n, c in enumerate(LEAGUES, start=1) if league_logo_uri(c)) + "</style>")
             keep = {"Със стойност": ["good"], "И близо": ["good", "warn"]}.get(show, ["good", "warn", "none"])
             view = picks[picks["kind"].isin(keep) & picks["League"].isin(leagues or [])]
             order = {"good": 0, "warn": 1, "none": 2}
@@ -688,7 +748,9 @@ with tab_history:
         result = [result_text(r) for _, r in log.iterrows()]
         st.dataframe(pd.DataFrame({
             "Дата": log["Date"].map(bg_date),
-            "Лига": log["League"].map(lambda c: " ".join(LEAGUES.get(c, ("", c)))),
+            " ": log["League"].map(league_logo_uri),
+            "Лига": log["League"].map(lambda c: LEAGUES[c][0] if c in LEAGUES else c),
+            "  ": log["Team"].map(lambda t: logo_uri(logo_path(t))),
             "Залог": log["Team"].map(bg),
             "Мач": log["HomeTeam"].map(bg) + " – " + log["AwayTeam"].map(bg),
             "Резултат": result,
@@ -697,6 +759,8 @@ with tab_history:
             "Стойност": np.where(log["best_odds"] >= log["need"], "✓", "—"),
             "Спрямо затварянето": log["clv"] * 100 if "clv" in log else np.nan,
         }).iloc[::-1], hide_index=True, width="stretch", column_config={
+            " ": st.column_config.ImageColumn(width=40),
+            "  ": st.column_config.ImageColumn(width=40),
             "Трябваше": st.column_config.NumberColumn(format="%.2f"),
             "Най-добър": st.column_config.NumberColumn(format="%.2f"),
             "Спрямо затварянето": st.column_config.NumberColumn(
