@@ -17,6 +17,7 @@ Colours/theme: .streamlit/config.toml (dark) + the CSS below.
 """
 import contextlib
 import html
+import json
 import io
 from datetime import datetime
 
@@ -25,6 +26,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+import calibration
 import download_data
 import features
 import scanner
@@ -144,6 +146,8 @@ details.fold summary .c {{color:var(--muted); font-weight:500; margin-left:auto;
 .tag {{display:inline-block; padding:2px 8px; border-radius:6px; font-size:.7rem; font-weight:600;
        background:var(--line); color:var(--muted);}}
 .tag.ok {{background:rgba(34,197,94,.14); color:#86efac;}}
+.tag.no {{background:rgba(239,68,68,.12); color:#fca5a5;}}
+.tbl td.off {{color:var(--muted); text-decoration:line-through;}}
 .tbl .grp td {{background:transparent; color:var(--muted); font-size:.7rem; font-weight:600; text-transform:uppercase;
                letter-spacing:.05em; padding-top:12px;}}
 .note {{color:var(--muted); font-size:.74rem; padding:8px 18px 14px; line-height:1.5;}}
@@ -272,6 +276,31 @@ def expectations(m, r):
                 yellows=h["yel"] + a["yel"], fouls=h["fouls"] + a["fouls"])
 
 
+def load_calibration():
+    """Tested curves from calibration.py (market chance -> real chance) and their test results."""
+    if not calibration.CALIBRATION_FILE.exists():
+        return {}
+    return json.loads(calibration.CALIBRATION_FILE.read_text(encoding="utf-8"))
+
+
+CAL = load_calibration()
+
+
+def tested_row(group, name, key, odds, book, mkt):
+    """A market with our TESTED estimate (calibration.py): chance, edge and how the test went."""
+    c = CAL.get(key)
+    if c is None or pd.isna(mkt):
+        return dict(group=group, name=name, odds=odds, book=book, mkt=mkt, ours=np.nan, edge=np.nan,
+                    status="nomodel")
+    ours = float(calibration.apply(c["a"], c["b"], mkt))
+    t = c["test"]
+    return dict(group=group, name=name, odds=odds, book=book, mkt=mkt, ours=ours,
+                edge=ours * odds - 1 if pd.notna(odds) else np.nan,
+                status="tested" if c["passed"] else "failed",
+                test=f"Тест на 4 сезона: {t['n']} залога с edge ≥ {MIN_EDGE:.0%}, доходност {t['roi']:+.1%} "
+                     f"(±{t['se']:.1%})")
+
+
 def fair(odds):
     """Average odds of all outcomes of one market -> chances without the bookmaker's margin."""
     inv = np.array([1 / o if pd.notna(o) and o > 0 else np.nan for o in odds])
@@ -296,14 +325,12 @@ def market_rows(r, f, e):
                              mkt=r["mkt"], ours=r["p_est"], edge=r["p_est"] * odds - 1 if pd.notna(odds) else np.nan,
                              status="tested", need=r["min_odds"]))
         else:
-            rows.append(dict(group="Краен изход", name=name, odds=g(f"Max{side}"), book=book(f"MaxBook{side}"),
-                             mkt=p, ours=np.nan, edge=np.nan, status="nomodel"))
+            key = {"H": "home", "D": "draw", "A": "away"}[side]
+            rows.append(tested_row("Краен изход", name, key, g(f"Max{side}"), book(f"MaxBook{side}"), p))
 
     pou = fair([g("Avg>2.5"), g("Avg<2.5")])
-    rows.append(dict(group="Голове", name="Над 2.5 гола", odds=g("Max>2.5"), book=book("MaxBook>2.5"),
-                     mkt=pou[0], ours=e["over"], edge=np.nan, status="untested"))
-    rows.append(dict(group="Голове", name="Под 2.5 гола", odds=g("Max<2.5"), book=book("MaxBook<2.5"),
-                     mkt=pou[1], ours=1 - e["over"], edge=np.nan, status="untested"))
+    rows.append(tested_row("Голове", "Над 2.5 гола", "over25", g("Max>2.5"), book("MaxBook>2.5"), pou[0]))
+    rows.append(tested_row("Голове", "Под 2.5 гола", "under25", g("Max<2.5"), book("MaxBook<2.5"), pou[1]))
     rows.append(dict(group="Голове", name="И двата отбора отбелязват", odds=np.nan, book="",
                      mkt=np.nan, ours=e["btts"], edge=np.nan, status="noodds"))
     for name, val, fmt in (("Голове общо", e["goals"], ".1f"), ("Удари общо", e["shots"], ".0f"),
@@ -316,9 +343,9 @@ def market_rows(r, f, e):
 
 STATUS = {"tested": ('<span class="tag ok">✓ проверено</span>', "Оценката е тествана на 5 сезона"),
           "nomodel": ('<span class="tag">без модел</span>', "Нямаме собствена оценка – само пазарът"),
-          "untested": ('<span class="tag">непроверено</span>',
-                       "Простата сметка не е по-точна от пазара (тест на 5 сезона: няма предимство)"),
-          "noodds": ('<span class="tag">няма коеф.</span>', "Безплатните източници нямат коефициенти за това")}
+          "failed": ('<span class="tag no">✗ няма предимство</span>',
+                     "Оценката е проверена, но залозите с edge не са печелили в миналото – не залагай по нея"),
+          "noodds": ('<span class="tag">няма коеф.</span>', "Няма коефициенти от миналото, с които да се провери")}
 
 
 def edge_class(edge):
@@ -334,9 +361,12 @@ def markets_html(rows):
             group = x["group"]
             body += f'<tr class="grp"><td colspan="6">{group}</td></tr>'
         tag, tip = STATUS[x["status"]]
+        tip = x.get("test", tip)
         odds = num(x["odds"], ".2f") + (f'<span class="sub">{html.escape(x["book"])}</span>' if x["book"] else "")
         ours = f'≈ {x["expected"]}' if "expected" in x else num(x["ours"], ".0%")
-        if pd.notna(x["edge"]):
+        if pd.notna(x["edge"]) and x["status"] == "failed":   # tested, but never made money: no colour
+            edge = f'<td class="off">{x["edge"]:+.1%}</td>'
+        elif pd.notna(x["edge"]):
             edge = f'<td class="{edge_class(x["edge"])}">{x["edge"]:+.1%}</td>'
         else:
             edge = "<td>—</td>"
@@ -347,9 +377,11 @@ def markets_html(rows):
     return (f'<details class="fold"><summary>Всички пазари<span class="c">{len(rows)} пазара · '
             f'{n_odds} с коефициенти</span></summary><table class="tbl">{head}{body}</table>'
             f'<div class="note">Коеф. = най-добрият при нормален букмейкър. Пазарът = шанс по средните коефициенти '
-            f'без марж. Edge = наша оценка × коеф. − 1 (очаквана печалба на 1 единица) – показва се само където '
-            f'оценката ни е проверена на минали сезони. За над/под 2.5 проверката не намери предимство пред '
-            f'букмейкърите, затова там е „непроверено“. „≈“ = очаквано за мача от последните {STAT_GAMES} мача '
+            f'без марж. Наша оценка за 1X2 и над/под 2.5 = как такива шансове са се сбъдвали в минали сезони '
+            f'(calibration.py). Edge = наша оценка × коеф. − 1. „✗ няма предимство“: проверено на 4 сезона – '
+            f'залозите с такъв edge не са печелили, edge-ът е задраскан (задръж мишката върху реда за теста). '
+            f'BTTS, удари, корнери, картони, фалове: няма коефициенти от миналото, така че не могат да се '
+            f'проверят – показваме само очакваното. „≈“ = очаквано за мача от последните {STAT_GAMES} мача '
             f'на двата отбора (атаката на единия срещу защитата на другия).</div></details>')
 
 
@@ -422,7 +454,7 @@ def card(r, m, fixtures):
     home, away = r["HomeTeam"], r["AwayTeam"]
     e = expectations(m, r)
     rows = market_rows(r, fixtures.get((home, away)), e)
-    tested = [x for x in rows if x["status"] == "tested"]
+    tested = [x for x in rows if x["status"] == "tested" and "need" in x]   # only bets with a proven edge
     best = max(tested, key=lambda x: x["edge"] if pd.notna(x["edge"]) else -9)
 
     def team(t):
