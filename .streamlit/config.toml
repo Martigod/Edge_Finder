@@ -5,3 +5,11 @@ toolbarMode = "viewer"
 
 [browser]
 gatherUsageStats = false
+
+# One fixed dark theme (like most betting / trading tools); app.py's CSS is written for these colours
+[theme]
+base = "dark"
+primaryColor = "#3b82f6"
+backgroundColor = "#0b0f19"
+secondaryBackgroundColor = "#131a2a"
+textColor = "#e6e9f0"
