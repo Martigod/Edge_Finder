@@ -125,11 +125,16 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatu
 .form {{display:inline-flex; gap:4px;}}
 .dot {{width:20px; height:20px; border-radius:5px; font-size:.66rem; font-weight:700; color:#fff;
        display:inline-flex; align-items:center; justify-content:center; position:relative; cursor:pointer; outline:none;}}
-.dot .tip {{display:none; position:absolute; bottom:26px; left:50%; transform:translateX(-50%); z-index:10;
-            white-space:nowrap; padding:5px 9px; border-radius:7px; font-weight:600; font-size:.76rem;
+.fi {{display:inline-flex; flex-direction:column; align-items:center; gap:4px; position:relative; cursor:pointer;
+       outline:none; border-radius:6px; padding:2px;}}
+.fi .fl {{width:18px; height:18px; object-fit:contain; background:#fff; border-radius:50%; padding:1px;}}
+.fi:focus {{box-shadow:0 0 0 2px var(--blue);}}
+.fi .tip {{display:none; position:absolute; bottom:48px; left:50%; transform:translateX(-50%); z-index:10;
+            white-space:nowrap; width:max-content; align-items:center; gap:6px;
+            padding:5px 9px; border-radius:7px; font-weight:600; font-size:.76rem;
             background:#e6e9f0; color:#0b0f19; box-shadow:0 4px 14px rgba(0,0,0,.4);}}
-.dot:focus .tip, .dot:hover .tip {{display:block;}}
-.dot:focus {{box-shadow:0 0 0 2px var(--blue);}}
+.fi:focus .tip, .fi:hover .tip {{display:flex;}}
+.tip .tlg {{width:18px; height:18px; object-fit:contain; background:#fff; border-radius:50%;}}
 
 .big {{display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:10px 18px; font-size:.86rem;
         border-top:1px solid var(--line); background:linear-gradient(90deg,rgba(251,179,21,.16),rgba(251,179,21,.03));
@@ -303,24 +308,30 @@ def league_html(code):
 
 
 def last_games(m, team, before, n=5):
-    """The team's last n games before a date: list of (letter, match text), oldest first.
-    The match text is written like the real match, home team first: "Arsenal 2:1 Chelsea"."""
+    """The team's last n games before a date, oldest first: list of (letter, home, away, home goals, away goals,
+    opponent). Written like the real match, home team first."""
     g = m[((m["HomeTeam"] == team) | (m["AwayTeam"] == team)) & (m["Date"] < before)].tail(n)
     out = []
     for r in g.itertuples():
         home = r.HomeTeam == team
         gf, ga = (r.FTHG, r.FTAG) if home else (r.FTAG, r.FTHG)
         letter = "П" if gf > ga else "Р" if gf == ga else "З"   # победа / равен / загуба
-        out.append((letter, f"{bg(r.HomeTeam)} {int(r.FTHG)}:{int(r.FTAG)} {bg(r.AwayTeam)}"))
+        out.append((letter, r.HomeTeam, r.AwayTeam, int(r.FTHG), int(r.FTAG), r.AwayTeam if home else r.HomeTeam))
     return out
 
 
 def form_html(games):
-    """Coloured squares П/Р/З. tabindex makes a square clickable: clicking it shows the match in a bubble."""
+    """Opponent's logo above a coloured square П/Р/З. tabindex makes it clickable: clicking (or hovering)
+    shows the match with both logos and the score in a bubble."""
     colour = {"П": GOOD, "Р": "#4b5568", "З": BAD}
-    dots = "".join(f'<span class="dot" tabindex="0" style="background:{colour[l]}">{l}'
-                   f'<span class="tip">{html.escape(text)}</span></span>' for l, text in games)
-    return f'<span class="form">{dots}</span>'
+    small = lambda t, cls: team_logo(t).replace('class="tl"', f'class="{cls}"')
+    items = ""
+    for letter, home, away, hg, ag, opp in games:
+        tip = (f'<span class="tip">{small(home, "tlg")}<span>{html.escape(bg(home))}</span><b>{hg}:{ag}</b>'
+               f'<span>{html.escape(bg(away))}</span>{small(away, "tlg")}</span>')
+        items += (f'<span class="fi" tabindex="0">{small(opp, "fl")}'
+                  f'<span class="dot" style="background:{colour[letter]}">{letter}</span>{tip}</span>')
+    return f'<span class="form">{items}</span>'
 
 
 # ---------------------------------------------------------------- numbers for one match
