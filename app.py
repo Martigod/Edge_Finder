@@ -9,7 +9,7 @@ Pages (tabs):
             ALL markets of the match (odds, market chance, our estimate, edge, expected numbers)
   История - how the picks turned out (won vs expected, CLV, profit)
   Как работи - plain explanation + the rules and how they did
-One button "Обнови" runs everything: new results -> features -> scan (10 Odds API credits) -> fill in history.
+One button "Обнови" runs everything: new results -> features -> scan (10 Odds API credits + 3 per picked match for BTTS/corners/cards) -> fill in history.
 
 Edge is shown ONLY for markets where our estimate was tested on past seasons (the team-to-win rules).
 Other markets show their odds and expected numbers, marked "непроверено" / "няма коефициенти".
@@ -58,7 +58,7 @@ st.markdown(f"""
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 :root {{--bg:#0b0f19; --panel:#121827; --panel2:#182033; --line:#232c42; --text:#e6e9f0; --muted:#8b93a7;
         --blue:{BLUE}; --good:{GOOD}; --warn:{WARN}; --bad:{BAD};}}
-html, body, [class*="st-"], .stMarkdown, button, input {{font-family:'Inter', system-ui, sans-serif !important;}}
+html, body, .stApp, .stMarkdown, .stMarkdown *, button p, input, label {{font-family:'Inter', system-ui, sans-serif;}}
 .block-container {{padding-top:1.6rem; max-width:1180px;}}
 header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stStatusWidget"],
 [data-testid="stDecoration"], #MainMenu {{display:none !important;}}
@@ -147,6 +147,7 @@ details.fold summary .c {{color:var(--muted); font-weight:500; margin-left:auto;
        background:var(--line); color:var(--muted);}}
 .tag.ok {{background:rgba(34,197,94,.14); color:#86efac;}}
 .tag.no {{background:rgba(239,68,68,.12); color:#fca5a5;}}
+.tbl td.muted {{color:var(--muted);}}
 .tbl td.off {{color:var(--muted); text-decoration:line-through;}}
 .tbl .grp td {{background:transparent; color:var(--muted); font-size:.7rem; font-weight:600; text-transform:uppercase;
                letter-spacing:.05em; padding-top:12px;}}
@@ -222,6 +223,14 @@ def load_fixtures():
     return {(r["HomeTeam"], r["AwayTeam"]): r for _, r in fx.iterrows()}
 
 
+def load_extras():
+    """BTTS / corners / cards odds from the last scan: {(home, away): row}."""
+    if not scanner.EXTRAS_FILE.exists():
+        return {}
+    ex = pd.read_csv(scanner.EXTRAS_FILE)
+    return {(r["HomeTeam"], r["AwayTeam"]): r for _, r in ex.iterrows()}
+
+
 def last_games(m, team, before, n=5):
     """The team's last n games before a date: list of (letter, match text), oldest first.
     The match text is written like the real match, home team first: "Arsenal 2:1 Chelsea"."""
@@ -254,7 +263,7 @@ def team_numbers(g, team):
         "over": ((g["FTHG"] + g["FTAG"]) > 2.5).mean(), "btts": ((g["FTHG"] > 0) & (g["FTAG"] > 0)).mean(),
         "sf": mine("HS", "AS"), "sa": theirs("HS", "AS"),
         "cf": mine("HC", "AC"), "ca": theirs("HC", "AC"),
-        "yel": mine("HY", "AY"), "fouls": mine("HF", "AF"),
+        "yel": mine("HY", "AY"), "cards": mine("HY", "AY") + mine("HR", "AR"), "fouls": mine("HF", "AF"),
     }
 
 
@@ -273,7 +282,7 @@ def expectations(m, r):
     both = lambda f, ag_: (h[f] + a[ag_]) / 2 + (a[f] + h[ag_]) / 2
     return dict(h=h, a=a, hg=hg, ag=ag, goals=hg + ag, over=1 - poisson_at_most(2, hg + ag),
                 btts=(1 - np.exp(-hg)) * (1 - np.exp(-ag)), shots=both("sf", "sa"), corners=both("cf", "ca"),
-                yellows=h["yel"] + a["yel"], fouls=h["fouls"] + a["fouls"])
+                yellows=h["yel"] + a["yel"], cards=h["cards"] + a["cards"], fouls=h["fouls"] + a["fouls"])
 
 
 def load_calibration():
@@ -307,7 +316,30 @@ def fair(odds):
     return inv / inv.sum() if not np.isnan(inv).any() else [np.nan] * len(odds)
 
 
-def market_rows(r, f, e):
+def total_rows(group, label, prefix, x, lam):
+    """Over / under rows of a corners or cards line. Our chance: Poisson around the expected total (UNTESTED).
+    Whole lines (e.g. 10.0): exactly 10 = stake back, so edge = win x odds + push - 1."""
+    point = x.get(f"{prefix}_line", np.nan) if x is not None else np.nan
+    if pd.isna(point):
+        return []
+    k = int(np.floor(point))
+    push = 0.0
+    if point == k:   # whole line
+        push = poisson_at_most(k, lam) - poisson_at_most(k - 1, lam)
+    under = poisson_at_most(k if point != k else k - 1, lam)
+    over = 1 - under - push
+    p = fair([x[f"{prefix}_avg_over"], x[f"{prefix}_avg_under"]])
+    out = []
+    for side, name, ours, mkt in (("over", "над", over, p[0]), ("under", "под", under, p[1])):
+        odds = x[f"{prefix}_max_{side}"]
+        out.append(dict(group=group, name=f"{label} {name} {point:g}", odds=odds,
+                        book=x[f"{prefix}_book_{side}"] if isinstance(x[f"{prefix}_book_{side}"], str) else "",
+                        mkt=mkt, ours=ours, edge=ours * odds + push - 1 if pd.notna(odds) else np.nan,
+                        status="untested", expected=None))
+    return out
+
+
+def market_rows(r, f, e, x=None):
     """All markets of the match. Each row: group, name, odds, book, mkt, ours, edge, status.
     edge (= ours x odds - 1, expected return per unit) is filled ONLY when 'ours' was tested on past seasons."""
     home, away, team = r["HomeTeam"], r["AwayTeam"], r["Team"]
@@ -331,21 +363,30 @@ def market_rows(r, f, e):
     pou = fair([g("Avg>2.5"), g("Avg<2.5")])
     rows.append(tested_row("Голове", "Над 2.5 гола", "over25", g("Max>2.5"), book("MaxBook>2.5"), pou[0]))
     rows.append(tested_row("Голове", "Под 2.5 гола", "under25", g("Max<2.5"), book("MaxBook<2.5"), pou[1]))
-    rows.append(dict(group="Голове", name="И двата отбора отбелязват", odds=np.nan, book="",
-                     mkt=np.nan, ours=e["btts"], edge=np.nan, status="noodds"))
-    for name, val, fmt in (("Голове общо", e["goals"], ".1f"), ("Удари общо", e["shots"], ".0f"),
-                           ("Корнери общо", e["corners"], ".1f"), ("Жълти картони общо", e["yellows"], ".1f"),
-                           ("Фалове общо", e["fouls"], ".0f")):
-        rows.append(dict(group="Статистика", name=name, odds=np.nan, book="", mkt=np.nan, ours=np.nan,
-                         edge=np.nan, status="noodds", expected=format(val, fmt)))
+    if x is not None and pd.notna(x.get("btts_max_yes", np.nan)):
+        pb = fair([x["btts_avg_yes"], x["btts_avg_no"]])
+        for side, name, ours, mkt in (("yes", "И двата отбелязват – да", e["btts"], pb[0]),
+                                      ("no", "И двата отбелязват – не", 1 - e["btts"], pb[1])):
+            odds = x[f"btts_max_{side}"]
+            rows.append(dict(group="Голове", name=name, odds=odds, mkt=mkt, ours=ours,
+                             book=x[f"btts_book_{side}"] if isinstance(x[f"btts_book_{side}"], str) else "",
+                             edge=ours * odds - 1 if pd.notna(odds) else np.nan, status="untested"))
+    else:
+        rows.append(dict(group="Голове", name="И двата отбора отбелязват", odds=np.nan, book="",
+                         mkt=np.nan, ours=e["btts"], edge=np.nan, status="noodds"))
+    rows += total_rows("Корнери и картони", "Корнери", "corners", x, e["corners"])
+    rows += total_rows("Корнери и картони", "Картони", "cards", x, e["cards"])
     return rows
 
 
-STATUS = {"tested": ('<span class="tag ok">✓ проверено</span>', "Оценката е тествана на 5 сезона"),
+STATUS = {"tested": ('<span class="tag ok">✓ доказано</span>', "Предимството е проверено на минали сезони"),
           "nomodel": ('<span class="tag">без модел</span>', "Нямаме собствена оценка – само пазарът"),
-          "failed": ('<span class="tag no">✗ няма предимство</span>',
+          "untested": ('<span class="tag">≈ груба оценка</span>',
+                       "Коефициентите са от днес. Нашата оценка е проста сметка от последните 10 мача (Поасон) – "
+                       "дава ориентир, но не е доказано, че бие букмейкъра"),
+          "failed": ('<span class="tag no">✗ без предимство</span>',
                      "Оценката е проверена, но залозите с edge не са печелили в миналото – не залагай по нея"),
-          "noodds": ('<span class="tag">няма коеф.</span>', "Няма коефициенти от миналото, с които да се провери")}
+          "noodds": ('<span class="tag">няма коеф.</span>', "Букмейкърите още не дават коефициенти за този мач")}
 
 
 def edge_class(edge):
@@ -363,9 +404,11 @@ def markets_html(rows):
         tag, tip = STATUS[x["status"]]
         tip = x.get("test", tip)
         odds = num(x["odds"], ".2f") + (f'<span class="sub">{html.escape(x["book"])}</span>' if x["book"] else "")
-        ours = f'≈ {x["expected"]}' if "expected" in x else num(x["ours"], ".0%")
+        ours = num(x["ours"], ".0%")
         if pd.notna(x["edge"]) and x["status"] == "failed":   # tested, but never made money: no colour
             edge = f'<td class="off">{x["edge"]:+.1%}</td>'
+        elif pd.notna(x["edge"]) and x["status"] == "untested":   # not proven: grey, never green
+            edge = f'<td class="muted">≈ {x["edge"]:+.1%}</td>'
         elif pd.notna(x["edge"]):
             edge = f'<td class="{edge_class(x["edge"])}">{x["edge"]:+.1%}</td>'
         else:
@@ -378,28 +421,35 @@ def markets_html(rows):
             f'{n_odds} с коефициенти</span></summary><table class="tbl">{head}{body}</table>'
             f'<div class="note">Коеф. = най-добрият при нормален букмейкър. Пазарът = шанс по средните коефициенти '
             f'без марж. Наша оценка за 1X2 и над/под 2.5 = как такива шансове са се сбъдвали в минали сезони '
-            f'(calibration.py). Edge = наша оценка × коеф. − 1. „✗ няма предимство“: проверено на 4 сезона – '
-            f'залозите с такъв edge не са печелили, edge-ът е задраскан (задръж мишката върху реда за теста). '
-            f'BTTS, удари, корнери, картони, фалове: няма коефициенти от миналото, така че не могат да се '
-            f'проверят – показваме само очакваното. „≈“ = очаквано за мача от последните {STAT_GAMES} мача '
-            f'на двата отбора (атаката на единия срещу защитата на другия).</div></details>')
+            f'(calibration.py). Edge = наша оценка × коеф. − 1.<br>'
+            f'<b>✓ доказано</b> – предимството е проверено на минали сезони. '
+            f'<b>✗ без предимство</b> – проверено: залозите с такъв edge не са печелили, затова е задраскан. '
+            f'<b>≈ груба оценка</b> (BTTS, корнери, картони) – edge има, но е от проста сметка по последните '
+            f'{STAT_GAMES} мача; не знае съдията и съставите, затова е в сиво. Разлика с пазара над 10 т. '
+            f'обикновено значи грешка в сметката, не в букмейкъра. Задръж мишката върху реда за подробности.'
+            f'</div></details>')
 
 
 def teams_html(e, r):
     """Fold-out table: both teams' recent per-game numbers."""
     h, a = e["h"], e["a"]
-    rows = [("Голове вкарани / допуснати", f"{h['gf']:.1f} / {h['ga']:.1f}", f"{a['gf']:.1f} / {a['ga']:.1f}"),
-            ("Мачове с над 2.5 гола", f"{h['over']:.0%}", f"{a['over']:.0%}"),
-            ("Мачове с гол и за двата", f"{h['btts']:.0%}", f"{a['btts']:.0%}"),
-            ("Удари за / срещу", f"{h['sf']:.1f} / {h['sa']:.1f}", f"{a['sf']:.1f} / {a['sa']:.1f}"),
-            ("Корнери за / срещу", f"{h['cf']:.1f} / {h['ca']:.1f}", f"{a['cf']:.1f} / {a['ca']:.1f}"),
-            ("Жълти картони", f"{h['yel']:.1f}", f"{a['yel']:.1f}"),
-            ("Направени фалове", f"{h['fouls']:.1f}", f"{a['fouls']:.1f}")]
+    rows = [("Голове вкарани / допуснати", f"{h['gf']:.1f} / {h['ga']:.1f}", f"{a['gf']:.1f} / {a['ga']:.1f}",
+             f"{e['goals']:.1f} ({e['hg']:.1f} – {e['ag']:.1f})"),
+            ("Над 2.5 гола", f"{h['over']:.0%}", f"{a['over']:.0%}", f"{e['over']:.0%}"),
+            ("И двата отбелязват", f"{h['btts']:.0%}", f"{a['btts']:.0%}", f"{e['btts']:.0%}"),
+            ("Удари за / срещу", f"{h['sf']:.1f} / {h['sa']:.1f}", f"{a['sf']:.1f} / {a['sa']:.1f}",
+             f"{e['shots']:.0f}"),
+            ("Корнери за / срещу", f"{h['cf']:.1f} / {h['ca']:.1f}", f"{a['cf']:.1f} / {a['ca']:.1f}",
+             f"{e['corners']:.1f}"),
+            ("Картони (жълти + червени)", f"{h['cards']:.1f}", f"{a['cards']:.1f}", f"{e['cards']:.1f}"),
+            ("Направени фалове", f"{h['fouls']:.1f}", f"{a['fouls']:.1f}", f"{e['fouls']:.0f}")]
     head = (f"<tr><th>Средно на мач</th><th>{html.escape(bg(r['HomeTeam']))}</th>"
-            f"<th>{html.escape(bg(r['AwayTeam']))}</th></tr>")
-    body = "".join(f"<tr><td>{k}</td><td>{x}</td><td>{y}</td></tr>" for k, x, y in rows)
-    return (f'<details class="fold"><summary>Статистика на отборите<span class="c">последни {STAT_GAMES} мача'
-            f'</span></summary><table class="tbl">{head}{body}</table></details>')
+            f"<th>{html.escape(bg(r['AwayTeam']))}</th><th>В този мач</th></tr>")
+    body = "".join(f"<tr><td>{k}</td><td>{x}</td><td>{y}</td><td><b>{z}</b></td></tr>" for k, x, y, z in rows)
+    return (f'<details class="fold"><summary>Статистика<span class="c">последни {STAT_GAMES} мача на двата отбора'
+            f'</span></summary><table class="tbl">{head}{body}</table>'
+            f'<div class="note">„В този мач“ = очаквано: атаката на единия срещу защитата на другия, '
+            f'шансовете по Поасон. Проценти при отборите = в колко от мачовете им се е случило.</div></details>')
 
 
 def verdict(best, need):
@@ -447,13 +497,13 @@ def best_html(x):
 </div>"""
 
 
-def card(r, m, fixtures):
+def card(r, m, fixtures, extras):
     kind, label = verdict(r["odds_max"], r["min_odds"])
     flag, league = LEAGUES.get(r["League"], ("", r["League"]))
     time = r["Time"] if isinstance(r.get("Time"), str) and r["Time"] else "—"
     home, away = r["HomeTeam"], r["AwayTeam"]
     e = expectations(m, r)
-    rows = market_rows(r, fixtures.get((home, away)), e)
+    rows = market_rows(r, fixtures.get((home, away)), e, extras.get((home, away)))
     tested = [x for x in rows if x["status"] == "tested" and "need" in x]   # only bets with a proven edge
     best = max(tested, key=lambda x: x["edge"] if pd.notna(x["edge"]) else -9)
 
@@ -488,8 +538,8 @@ with left:
 <p>Фаворити, които печелят по-често, отколкото казват коефициентите · само препоръки, никога не залага сам</p></div></div>""")
 with right:
     credits = CREDITS_FILE.read_text(encoding="utf-8").strip() if CREDITS_FILE.exists() else "?"
-    if st.button("Обнови данните", type="primary", width="stretch", icon=":material/refresh:",
-                 help="Нови резултати → сканиране на предстоящите мачове → история. Използва 10 кредита."):
+    if st.button("⟳  Обнови данните", type="primary", width="stretch",
+                 help="Нови резултати → сканиране на предстоящите мачове → история. Използва 10 кредита + 3 на препоръчан мач (BTTS, корнери, картони)."):
         with st.status("Обновявам…", expanded=True) as box:
             st.write("Свалям резултатите…")
             log = run(download_data.main) + run(features.main)
@@ -533,9 +583,9 @@ with tab_matches:
             if view.empty:
                 st.info("Няма мачове за този избор. Пробвай „Всички“.")
             m = load_matches(MATCHES_FILE.stat().st_mtime)
-            fixtures = load_fixtures()
+            fixtures, extras = load_fixtures(), load_extras()
             for _, r in view.iterrows():
-                card(r, m, fixtures)
+                card(r, m, fixtures, extras)
             st.caption("Провери коефициента у своя букмейкър: ако е поне колкото „Нужен поне“, "
                        "залогът има стойност по нашата оценка. Коефициентите се менят до мача.")
 
