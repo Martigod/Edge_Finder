@@ -157,6 +157,8 @@ details.fold summary .c {{color:var(--muted); font-weight:500; margin-left:auto;
           text-align:right; padding:8px 12px; border-bottom:1px solid var(--line); background:var(--panel2);}}
 .tbl td {{text-align:right; padding:9px 12px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums;}}
 .tbl th:first-child, .tbl td:first-child {{text-align:left; padding-left:18px;}}
+.tbl .mn {{display:inline-flex; align-items:center; gap:6px;}}
+.tbl .ml {{width:20px; height:20px; object-fit:contain; background:#fff; border-radius:50%; padding:2px;}}
 .tbl tr:last-child td {{border-bottom:none;}}
 .tbl tr.top td {{background:rgba(59,130,246,.08);}}
 .tbl td.good {{color:var(--good); font-weight:600;}} .tbl td.warn {{color:var(--warn); font-weight:600;}}
@@ -422,6 +424,8 @@ def market_rows(r, f, e, x=None):
         else:
             key = {"H": "home", "D": "draw", "A": "away"}[side]
             rows.append(tested_row("Краен изход", name, key, g(f"Max{side}"), book(f"MaxBook{side}"), p) | {"code": side})
+        # logos in the markets table: the winning team, or both teams for a draw
+        rows[-1]["logos"] = {"H": [home], "D": [home, away], "A": [away]}[side]
 
     pou = fair([g("Avg>2.5"), g("Avg<2.5")])
     rows.append(tested_row("Голове", "Над 2.5 гола", "over25", g("Max>2.5"), book("MaxBook>2.5"), pou[0])
@@ -480,7 +484,8 @@ def markets_html(rows):
         else:
             edge = "<td>—</td>"
         cls = ' class="top"' if x.get("mark") else ""
-        body += (f'<tr{cls} title="{html.escape(tip)}"><td>{html.escape(x["name"])}</td><td>{odds}</td>'
+        logos = "".join(team_logo(t).replace('class="tl"', 'class="ml"') for t in x.get("logos", []))
+        body += (f'<tr{cls} title="{html.escape(tip)}"><td><span class="mn">{logos}{html.escape(x["name"])}</span></td><td>{odds}</td>'
                  f'<td>{num(x["mkt"], ".0%")}</td><td>{ours}</td>{edge}<td>{tag}</td></tr>')
     n_odds = sum(pd.notna(x["odds"]) for x in rows)
     return (f'<details class="fold"><summary>Всички пазари<span class="c">{len(rows)} пазара · '
